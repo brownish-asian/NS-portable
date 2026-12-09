@@ -5,18 +5,69 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="navigationshurely.Views.MainWindow"
+        Focusable="True"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
         Title="navigationshurely">
 
-    <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-             to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainViewModel />
-    </Design.DataContext>
 
-    <TextBox Text="{Binding Greeting}"
-             HorizontalAlignment="Center"
-             VerticalAlignment="Center" />
+  <Window.Background>
+    <ImageBrush Source="/Assets/dbw59.jpg" Stretch="UniformToFill"/>
+  </Window.Background>
 
+  <Viewbox x:Name="MainGuy"
+          Stretch="Uniform">
+          <Canvas x:Name="MainCanvas" Width="1920" Height="1080">
+            <TextBlock Text="{Binding TitleText}"
+                      FontSize="70"
+                      Canvas.Left="100"
+                      Canvas.Top="100"
+                      TextAlignment="Left"
+                      x:Name="TitleBox"
+                      FontWeight="Bold"
+                      Foreground="White"/>
+            <TextBlock Text="{Binding TranslationText}"
+                      FontSize="40"
+                      Canvas.Left="100"
+                      Canvas.Top="180"
+                      x:Name="TranslationBox"
+                      TextAlignment="Left"
+                      FontWeight="Bold"
+                      Foreground="Yellow"/>
+            <TextBlock Text="{Binding VerseText}"
+                      FontSize="90"
+                      Canvas.Left="100"
+                      Canvas.Top="300"
+                      x:Name="VerseBox"
+                      Width="1720"
+                      TextAlignment="Center"
+                      FontWeight="Bold"
+                      TextWrapping="Wrap"
+                      Foreground="White"/>
+            <TextBlock Text="{Binding ModeText}"
+                      x:Name="ModeBox"
+                      FontSize="30"
+                      Canvas.Right="50"
+                      FontWeight="Bold"
+                      Canvas.Bottom="80"
+                      Foreground="White"/>
+            <TextBlock Text="{Binding BufferText}"
+                      x:Name="BufferBox"
+                      FontSize="27"
+                      Canvas.Right="50"
+                      Canvas.Bottom="50"
+                      Foreground="White"/>
+            <StackPanel Orientation="Vertical"
+                        Canvas.Left="100"
+                        Canvas.Bottom="80"
+                        Spacing="5">
+              <TextBlock x:Name="HintBoxOne"
+                          Text="Hint one"
+                          FontSize="25"/>
+              <TextBlock x:Name="HintBoxTwo"
+                          Text="Hint two"
+                          FontSize="25"/>
+            </StackPanel>
+    </Canvas>
+  </Viewbox>
 </Window>
