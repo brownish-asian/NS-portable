@@ -1,6 +1,7 @@
 using Avalonia.Input;
-using navigationshurely.ViewModels;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using navigationshurely.ViewModels;
 
 namespace navigationshurely.Views;
 
@@ -19,6 +20,16 @@ public partial class MainWindow : Window
       {
         vm.HandleKeyPress(e);
         e.Handled = true;
+      }
+    }
+
+    protected override void OnLoaded(RoutedEventArgs e)
+    {
+      base.OnLoaded(e);
+
+      if (DataContext is MainViewModel vm)
+      {
+        vm.Introduction();
       }
     }
 

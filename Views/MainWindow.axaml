@@ -1,73 +1,169 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="using:navigationshurely.ViewModels"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
-        x:Class="navigationshurely.Views.MainWindow"
-        Focusable="True"
-        x:DataType="vm:MainViewModel"
-        Icon="/Assets/avalonia-logo.ico"
-        Title="navigationshurely">
+﻿<Window
+    x:Class="navigationshurely.Views.MainWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:navigationshurely.ViewModels"
+    Title="navigationshurely"
+    d:DesignHeight="450"
+    d:DesignWidth="800"
+    x:DataType="vm:MainViewModel"
+    Focusable="True"
+    Icon="/Assets/avalonia-logo.ico"
+    mc:Ignorable="d">
 
 
-  <Window.Background>
-    <ImageBrush Source="/Assets/dbw59.jpg" Stretch="UniformToFill"/>
-  </Window.Background>
+    <Window.Background>
+        <ImageBrush Source="/Assets/dbw59.jpg" Stretch="UniformToFill" />
+    </Window.Background>
 
-  <Viewbox x:Name="MainGuy"
-          Stretch="Uniform">
-          <Canvas x:Name="MainCanvas" Width="1920" Height="1080">
-            <TextBlock Text="{Binding TitleText}"
-                      FontSize="70"
-                      Canvas.Left="100"
-                      Canvas.Top="100"
-                      TextAlignment="Left"
-                      x:Name="TitleBox"
-                      FontWeight="Bold"
-                      Foreground="White"/>
-            <TextBlock Text="{Binding TranslationText}"
-                      FontSize="40"
-                      Canvas.Left="100"
-                      Canvas.Top="180"
-                      x:Name="TranslationBox"
-                      TextAlignment="Left"
-                      FontWeight="Bold"
-                      Foreground="Yellow"/>
-            <TextBlock Text="{Binding VerseText}"
-                      FontSize="90"
-                      Canvas.Left="100"
-                      Canvas.Top="300"
-                      x:Name="VerseBox"
-                      Width="1720"
-                      TextAlignment="Center"
-                      FontWeight="Bold"
-                      TextWrapping="Wrap"
-                      Foreground="White"/>
-            <TextBlock Text="{Binding ModeText}"
-                      x:Name="ModeBox"
-                      FontSize="30"
-                      Canvas.Right="50"
-                      FontWeight="Bold"
-                      Canvas.Bottom="80"
-                      Foreground="White"/>
-            <TextBlock Text="{Binding BufferText}"
-                      x:Name="BufferBox"
-                      FontSize="27"
-                      Canvas.Right="50"
-                      Canvas.Bottom="50"
-                      Foreground="White"/>
-            <StackPanel Orientation="Vertical"
-                        Canvas.Left="100"
-                        Canvas.Bottom="80"
-                        Spacing="5">
-              <TextBlock x:Name="HintBoxOne"
-                          Text="Hint one"
-                          FontSize="25"/>
-              <TextBlock x:Name="HintBoxTwo"
-                          Text="Hint two"
-                          FontSize="25"/>
+    <Viewbox x:Name="MainGuy" Stretch="Uniform">
+        <Canvas
+            x:Name="MainCanvas"
+            Width="1920"
+            Height="1080">
+            <TextBlock
+                x:Name="TitleBox"
+                Canvas.Left="96"
+                Canvas.Top="90"
+                FontFamily="Arial"
+                FontSize="70"
+                FontWeight="Bold"
+                Foreground="White"
+                Text="{Binding TitleText}"
+                TextAlignment="Left"
+                TextTrimming="None"
+                TextWrapping="NoWrap" />
+            <TextBlock
+                x:Name="TranslationBox"
+                Canvas.Left="96"
+                Canvas.Top="162"
+                FontFamily="Arial"
+                FontSize="40"
+                FontStyle="Italic"
+                FontWeight="Bold"
+                Foreground="Yellow"
+                Text="{Binding TranslationText}"
+                TextAlignment="Left"
+                TextWrapping="Wrap" />
+            <TextBlock
+                x:Name="VerseBox"
+                Canvas.Left="96"
+                Canvas.Top="230"
+                Width="{Binding VerseWidth}"
+                Height="{Binding VerseHeight}"
+                FontFamily="Arial"
+                FontSize="{Binding VerseSize}"
+                FontWeight="Bold"
+                Foreground="White"
+                Text="{Binding VerseText}"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+
+            <TextBlock
+                x:Name="ModeBox"
+                Canvas.Right="40"
+                Canvas.Bottom="80"
+                FontSize="30"
+                FontWeight="Bold"
+                Foreground="White"
+                Text="{Binding ModeText}" />
+            <Border
+                x:Name="rightListBorder"
+                Canvas.Left="1830"
+                Canvas.Top="173"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                BorderBrush="Red"
+                CornerRadius="4"
+                IsVisible="True">
+                <ListBox
+                    x:Name="rightList"
+                    Padding="0"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    PointerReleased="rightList_PointerReleased"
+                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                    ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Classes.selected="{Binding Selected}" CornerRadius="5">
+                                <Border.Styles>
+                                    <Style Selector="Border">
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                    </Style>
+                                    <Style Selector="Border.selected">
+                                        <Setter Property="BorderBrush" Value="Red" />
+                                    </Style>
+                                </Border.Styles>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+            <Border
+                x:Name="BufferBoxBorder"
+                Canvas.Right="50"
+                Canvas.Bottom="50"
+                Padding="2"
+                BorderBrush="#20FFFFFF"
+                BorderThickness="2"
+                CornerRadius="4">
+                <TextBlock
+                    x:Name="BufferBox"
+                    Classes.incomplete="{Binding IsIncomplete}"
+                    Classes.invalid="{Binding IsInvalid}"
+                    Classes.valid="{Binding IsValid}"
+                    Classes.validSubtle="{Binding IsValidSubtle}"
+                    FontSize="20"
+                    Foreground="Black"
+                    Text="{Binding BufferText}">
+                    <TextBlock.Styles>
+                        <!--  Default: Color.FromRgb(197, 206, 216)  -->
+                        <Style Selector="TextBlock">
+                            <Setter Property="Background" Value="#C5CED8" />
+                        </Style>
+
+                        <!--  Incomplete: Color.FromRgb(85, 200, 208)  -->
+                        <Style Selector="TextBlock.incomplete">
+                            <Setter Property="Background" Value="#55C8D0" />
+                        </Style>
+
+                        <!--  Invalid: Color.FromRgb(255, 107, 120)  -->
+                        <Style Selector="TextBlock.invalid">
+                            <Setter Property="Background" Value="#FF6B78" />
+                        </Style>
+
+                        <!--  Valid: Color.FromRgb(142, 214, 165)  -->
+                        <Style Selector="TextBlock.valid">
+                            <Setter Property="Background" Value="#8ED6A5" />
+                        </Style>
+
+                        <!--  ValidSubtle: Color.FromArgb(0x55, 0x07, 0x13, 0x20)  -->
+                        <Style Selector="TextBlock.validSubtle">
+                            <Setter Property="Background" Value="#55071320" />
+                        </Style>
+                    </TextBlock.Styles>
+                </TextBlock>
+            </Border>
+            <StackPanel
+                Canvas.Left="100"
+                Canvas.Bottom="80"
+                Orientation="Vertical"
+                Spacing="5">
+                <TextBlock
+                    x:Name="HintBoxOne"
+                    FontSize="25"
+                    Text="Hint one" />
+                <TextBlock
+                    x:Name="HintBoxTwo"
+                    FontSize="25"
+                    Text="Hint two" />
+
             </StackPanel>
-    </Canvas>
-  </Viewbox>
+        </Canvas>
+    </Viewbox>
 </Window>

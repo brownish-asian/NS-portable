@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using navigationshurely.normalmodels;
 using navigationshurely.data;
+using navigationshurely.list;
 using System.Collections.Generic;
 using Avalonia.Media;
 
@@ -48,6 +49,9 @@ public class Navigator
     public event Action? UserScrolledSomewhere;
     public event Action<Direct>? ChangeBackgroundPlease;
 
+    public event Action? ListRequestChanged;
+    public RightListRequest Options;
+
     public Verse CurrentVerse { get; private set; }
 
     public Navigator(
@@ -60,6 +64,7 @@ public class Navigator
     {
         _database = database;
         _aliasCatalog = aliasCatalog;
+        Options = new RightListRequest { Kind = RightListKind.SearchResults };
 
         Verse? initialVerse = _database.GetVerse(
             defaultBook,

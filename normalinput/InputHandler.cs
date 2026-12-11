@@ -1,6 +1,7 @@
 using System;
 using navigationshurely.normalmodels;
 using navigationshurely.data;
+using navigationshurely.list;
 using Avalonia.Input;
 
 namespace navigationshurely.normalinput
@@ -25,37 +26,13 @@ namespace navigationshurely.normalinput
   {
     private Linguist _linguist;
 
-    public EntireCommandStatus ProcessKey(KeyEventArgs e)
+    public char ProcessKey(KeyEventArgs e)
     {
-      return _linguist.Feed(KeyToChar(e.KeyModifiers, e.Key));
+      return (KeyToChar(e.KeyModifiers, e.Key));
 
     }
 
-    public InputHandler(AliasCatalogue _aliasCatalogue)
-    {
-      _linguist = new Linguist(_aliasCatalogue);
-    }
-
-    public string CommandInfo()
-    {
-      return _linguist.CurrentCommandInfo();
-    }
-
-    public string GetStateText()
-    {
-      return _linguist.ModeString();
-    }
-
-    public Command? GetCommand()
-    {
-      Command? command = _linguist.TakeCommand();
-      return command;
-    }
-
-    public CommandVisualState GetCommandVisualState(bool classic)
-    {
-      return _linguist.GetCommandVisualState(classic);
-    }
+    public InputHandler() {}
 
     public event Action? QuitRequested
     {

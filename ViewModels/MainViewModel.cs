@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Avalonia.Input;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using navigationshurely.data;
+using navigationshurely.list;
 using navigationshurely.normalinput;
 using navigationshurely.normalmodels;
 
@@ -10,51 +13,59 @@ namespace navigationshurely.ViewModels;
 
 public partial class MainViewModel : ViewModelBase
 {
+    private const double MaxVerseFontSize = 90;
+    private const double MinVerseFontSize = 30;
+    private const double MaxManualVerseFontSize = 150;
+    private const double VerseFontSizeStep = 2;
+
+    private static readonly Typeface VerseTypeface =
+        new("Arial", FontStyle.Normal, FontWeight.Bold);
+
+    private double lastMeasuredVerseWidth;
+    private double lastMeasuredVerseHeight;
+    private string lastMeasuredVerseText = "";
+
     private string backgroundImagePath = "Assets/dbw59.jpg";
 
     private readonly InputHandler _inputHandler;
     private readonly BibleDatabase _database;
     private readonly AliasCatalogue _aliasCatalogue;
     private readonly Navigator _navigator;
+    private readonly Linguist _linguist;
+    private readonly Manager _manager;
 
     [ObservableProperty]
-    private string _titleText = "GENESIS 1:1";
+    private string _titleText = "";
 
     [ObservableProperty]
-    private string _translationText = "ANG DATING BIBLIA";
+    private string _translationText = "";
 
     [ObservableProperty]
-    private string _verseText = "Nang pasimula ay nilikha ng Dios ang langit at ang lupa";
+    private string _verseText = "";
 
     [ObservableProperty]
-    private string _modeText = "Mode";
+    private string _modeText = "";
 
     [ObservableProperty]
-    private string _bufferText = "buffer";
+    private string _bufferText = "";
 
-    public MainViewModel()
-    {
-        _aliasCatalogue = new AliasCatalogue();
-        _inputHandler = new InputHandler(_aliasCatalogue);
-        _database = BibleDatabase.Master(1);
-        _navigator = new Navigator(_database, new Dictionary<int, VerseReference>(), 1, 1, 1, _aliasCatalogue);
-    }
+    [ObservableProperty]
+    private bool _isClassicTheme = true;
 
-    public void HandleKeyPress(KeyEventArgs e)
-    {
-        EntireCommandStatus status = _inputHandler.ProcessKey(e);
-        
-        if (status == EntireCommandStatus.Valid)
-        {
-            Command? command = _inputHandler.GetCommand();
+    [ObservableProperty]
+    private double _verseSize = 90;
 
-            if (command != null)
-            {
-                _navigator.ProcessCommand(command);
-            }
-        }
-        InterfaceUpdate();
-    }
+    [ObservableProperty]
+    private double _verseHeight = 800;
+
+    [ObservableProperty]
+    private double _verseWidth = 1728;
+
+    [ObservableProperty]
+    private double _verseFontSizeAdjustment = 0;
+
+    [ObservableProperty]
+    private ObservableCollection<object?> _rightList = new ObservableCollection<object?>();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIncomplete))]
@@ -68,14 +79,109 @@ public partial class MainViewModel : ViewModelBase
     public bool IsValid => BufferState == CommandVisualState.Valid;
     public bool IsValidSubtle => BufferState == CommandVisualState.ValidSubtle;
 
+    public MainViewModel()
+    {
+        _aliasCatalogue = new AliasCatalogue();
+        _inputHandler = new InputHandler();
+        _linguist = new Linguist(_aliasCatalogue);
+        _database = BibleDatabase.Master(1);
+        _navigator = new Navigator(_database, new Dictionary<int, VerseReference>(), 1, 1, 1, _aliasCatalogue);
+        _manager = new Manager(_linguist, _navigator);
+
+        _manager.ListChanged += ListUpdate;
+    }
+
+    public void HandleKeyPress(KeyEventArgs e)
+    {
+        char input = _inputHandler.ProcessKey(e);
+        EntireCommandStatus status = _linguist.Feed(input);
+
+        BufferState = _linguist.GetCommandVisualState(IsClassicTheme);
+        if (status == EntireCommandStatus.Valid)
+        {
+            Command? command = _linguist.TakeCommand();
+
+            if (command != null)
+            {
+                _navigator.ProcessCommand(command);
+            }
+        }
+        InterfaceUpdate();
+    }
+
+    public void Introduction()
+    {
+      InterfaceUpdate();
+    }
+
     private void InterfaceUpdate()
     {
         Verse currentVerse = _navigator.CurrentVerse;
-        // Use the generated PascalCase properties so the UI is notified!
         TitleText = currentVerse.ToString();
         VerseText = currentVerse.Text;
         TranslationText = _database.TranslationName().ToUpper();
-        ModeText = _inputHandler.GetStateText();
-        BufferText = _inputHandler.CommandInfo();
+        ModeText = _linguist.ModeString();
+        BufferText = _linguist.CurrentCommandInfo();
+
+        AdjustVerseFontSize();
+    }
+
+
+    private void ListUpdate()
+    {
+        RightList = _manager.Items;
+        RightListIsVisible = _manager.Visibility;
+    }
+
+    private void AdjustVerseFontSize(bool force = false)
+    {
+        if (string.IsNullOrWhiteSpace(VerseText))
+            return;
+
+        if (VerseWidth <= 0 || VerseHeight <= 0)
+            return;
+
+        if (!force &&
+            VerseText == lastMeasuredVerseText &&
+            VerseWidth == lastMeasuredVerseWidth &&
+            VerseHeight == lastMeasuredVerseHeight)
+        {
+            return;
+        }
+
+        double low = MinVerseFontSize;
+        double high = MaxVerseFontSize;
+
+        while (high - low > 1)
+        {
+            double middle = (low + high) / 2;
+
+            // Measure wrapped text height in memory without touching the UI control
+            var formatted = new FormattedText(
+                VerseText,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                VerseTypeface,
+                middle,
+                Brushes.White)
+            {
+                MaxTextWidth = VerseWidth
+            };
+
+            if (formatted.Height <= VerseHeight)
+                low = middle;
+            else
+                high = middle;
+        }
+
+        // Assign to the generated PascalCase property ONCE -> updates UI cleanly
+        VerseSize = Math.Clamp(
+            low + VerseFontSizeAdjustment,
+            MinVerseFontSize,
+            MaxManualVerseFontSize);
+
+        lastMeasuredVerseText = VerseText;
+        lastMeasuredVerseWidth = VerseWidth;
+        lastMeasuredVerseHeight = VerseHeight;
     }
 }
