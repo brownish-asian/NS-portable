@@ -1,4 +1,4 @@
-﻿<Window
+﻿﻿<Window
     x:Class="navigationshurely.Views.MainWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -77,7 +77,7 @@
                 VerticalAlignment="Center"
                 BorderBrush="Red"
                 CornerRadius="4"
-                IsVisible="True">
+                IsVisible="{Binding RightListIsVisible}">
                 <ListBox
                     x:Name="rightList"
                     Padding="0"
@@ -85,6 +85,7 @@
                     VerticalAlignment="Center"
                     Background="Transparent"
                     BorderThickness="0"
+                    ItemsSource="{Binding RightList}"
                     PointerReleased="rightList_PointerReleased"
                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                     ScrollViewer.VerticalScrollBarVisibility="Disabled">

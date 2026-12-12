@@ -68,6 +68,9 @@ public partial class MainViewModel : ViewModelBase
     private ObservableCollection<object?> _rightList = new ObservableCollection<object?>();
 
     [ObservableProperty]
+    private bool _rightListIsVisible;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIncomplete))]
     [NotifyPropertyChangedFor(nameof(IsInvalid))]
     [NotifyPropertyChangedFor(nameof(IsValid))]
@@ -86,9 +89,10 @@ public partial class MainViewModel : ViewModelBase
         _linguist = new Linguist(_aliasCatalogue);
         _database = BibleDatabase.Master(1);
         _navigator = new Navigator(_database, new Dictionary<int, VerseReference>(), 1, 1, 1, _aliasCatalogue);
-        _manager = new Manager(_linguist, _navigator);
+        _manager = new Manager(_linguist, _navigator, _database);
 
         _manager.ListChanged += ListUpdate;
+        _navigator.DisplaySearchResults += OnSearch
     }
 
     public void HandleKeyPress(KeyEventArgs e)
@@ -124,6 +128,7 @@ public partial class MainViewModel : ViewModelBase
         BufferText = _linguist.CurrentCommandInfo();
 
         AdjustVerseFontSize();
+        _manager.UpdateList();
     }
 
 
@@ -132,6 +137,15 @@ public partial class MainViewModel : ViewModelBase
         RightList = _manager.Items;
         RightListIsVisible = _manager.Visibility;
     }
+
+    private void OnSearchResultsDisplayed(State state)
+{
+    // Tell Linguist whether a usable search result collection exists.
+    _linguist.SetSearchResultsAvailable(
+        _navigator.LocatedVerses().Count > 0);
+
+    _manager.UpdateList();
+}
 
     private void AdjustVerseFontSize(bool force = false)
     {

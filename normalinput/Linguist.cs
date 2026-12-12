@@ -42,8 +42,6 @@ namespace navigationshurely.normalinput
     public event Action<bool>? ShowMarks;
     public event Action<bool>? PressEnterVisibilityChanged;
 
-    public event Action? ListRequestChanged;
-    public RightListRequest Options;
 
     public Linguist(AliasCatalogue _aliasCatalog)
     {
@@ -55,7 +53,6 @@ namespace navigationshurely.normalinput
       validity = EntireCommandStatus.Incomplete;
       wholeQueryWithCommas = ",,,,,lt,os,mf";
       lastSubmittedSearch = wholeQueryWithCommas;
-      Options = new RightListRequest { Kind = RightListKind.Book, SearchRefinementText=""};
     }
 
     private static readonly Dictionary<char, int> Quantifiers = new()
@@ -225,6 +222,40 @@ namespace navigationshurely.normalinput
 
       return commandBuffer;
     }
+
+    public List<KeyValuePair<string, int>> GetBookAliasSuggestions(string prefix)
+{
+    return BCommands
+        .Where(pair => pair.Key.StartsWith(
+            prefix,
+            StringComparison.Ordinal))
+        .OrderBy(pair => pair.Value)
+        .ToList();
+}
+
+
+public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
+{
+    IEnumerable<KeyValuePair<char, int>> options;
+
+    // Fast quantifiers are available only when beginning
+    // a new quantity.
+    if (parseState == ParseState.Start)
+    {
+        options = Quantifiers
+            .Where(pair => pair.Value > 0);
+
+        options = options.Concat(FastQuantifiers);
+    }
+    else
+    {
+        options = Quantifiers.ToList();
+    }
+
+    return options
+        .OrderBy(pair => pair.Value)
+        .ToList();
+}
 
     private enum ParseState
     {
