@@ -582,6 +582,16 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       commandBuffer = "";
     }
 
+    // Called when a user chooses a suggestion from the right-hand list.
+    // This also clears the visible unfinished command, without changing the mode.
+    public void ClearSuggestionInput()
+    {
+      ResetCommand();
+      commandString = string.Empty;
+      validity = EntireCommandStatus.Valid;
+      justANormalStateChange = false;
+    }
+
 
     public string ModeString()
     {

@@ -1,8 +1,10 @@
-﻿﻿<Window
+﻿<Window
     x:Class="navigationshurely.Views.MainWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:data="using:navigationshurely.data"
+    xmlns:list="using:navigationshurely.list"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:navigationshurely.ViewModels"
     Title="navigationshurely"
@@ -13,6 +15,152 @@
     Icon="/Assets/avalonia-logo.ico"
     mc:Ignorable="d">
 
+
+    <!--
+        The right list is a mixed collection. Avalonia chooses the template
+        that matches each item's runtime type.
+    -->
+    <Window.DataTemplates>
+        <!--  Verse search results  -->
+        <DataTemplate DataType="{x:Type data:Verse}">
+            <Border Classes="rightListItem" Classes.selected="{Binding Selected}">
+                <TextBlock
+                    FontFamily="Consolas"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Foreground="#F1F5F9"
+                    LineHeight="19"
+                    Text="{Binding}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+            </Border>
+        </DataTemplate>
+
+        <!--  Saved marks  -->
+        <DataTemplate DataType="{x:Type list:MarkEntry}">
+            <Border Classes="rightListItem">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="4">
+                    <Border
+                        Grid.Column="0"
+                        Padding="2"
+                        VerticalAlignment="Center"
+                        Background="#B30B0F16"
+                        BorderBrush="#60708090"
+                        BorderThickness="1"
+                        CornerRadius="4">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontFamily="Consolas"
+                            FontSize="13"
+                            FontWeight="Bold"
+                            Foreground="#FFEEFF36"
+                            Text="{Binding KeyText}"
+                            TextAlignment="Center" />
+                    </Border>
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        Foreground="#F1F5F9"
+                        Text="{Binding VerseText}"
+                        TextWrapping="Wrap" />
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!--  Book alias suggestions  -->
+        <DataTemplate DataType="{x:Type list:BookNameEntry}">
+            <Border Classes="rightListItem">
+                <StackPanel HorizontalAlignment="Stretch" Spacing="2">
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="15"
+                        FontWeight="Bold"
+                        Foreground="#FFEEFF36"
+                        Text="{Binding BookAlias}"
+                        TextAlignment="Center" />
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        Foreground="#F1F5F9"
+                        Text="{Binding ProperBookName}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!--  Chapter / verse movement quantifiers  -->
+        <DataTemplate DataType="{x:Type list:QuantifierEntry}">
+            <Border Classes="rightListItem">
+                <StackPanel HorizontalAlignment="Stretch" Spacing="2">
+                    <TextBlock
+                        Classes.fast="{Binding IsFastQuantifier}"
+                        FontFamily="Consolas"
+                        FontSize="15"
+                        FontWeight="Bold"
+                        Text="{Binding Char}"
+                        TextAlignment="Center">
+                        <TextBlock.Styles>
+                            <Style Selector="TextBlock">
+                                <Setter Property="Foreground" Value="#FFEEFF36" />
+                            </Style>
+                            <Style Selector="TextBlock.fast">
+                                <Setter Property="Foreground" Value="#55C8D0" />
+                            </Style>
+                        </TextBlock.Styles>
+                    </TextBlock>
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        Foreground="#F1F5F9"
+                        Text="{Binding Quantity}"
+                        TextAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!--  Semicolon alias suggestions  -->
+        <DataTemplate DataType="{x:Type data:AliasSuggestion}">
+            <Border Classes="rightListItem">
+                <StackPanel HorizontalAlignment="Stretch" Spacing="2">
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="15"
+                        FontWeight="Bold"
+                        Foreground="#FFEEFF36"
+                        Text="{Binding Alias}"
+                        TextAlignment="Center" />
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        Foreground="#F1F5F9"
+                        Text="{Binding VerseTitle}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.DataTemplates>
+
+    <Window.Styles>
+        <Style Selector="Border.rightListItem">
+            <Setter Property="Background" Value="#B30B0F16" />
+            <Setter Property="BorderBrush" Value="#405B6C7D" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="4,9" />
+        </Style>
+        <Style Selector="Border.rightListItem:pointerover">
+            <Setter Property="Background" Value="#E61A2230" />
+            <Setter Property="BorderBrush" Value="#FFEEFF36" />
+        </Style>
+        <Style Selector="Border.rightListItem.selected">
+            <Setter Property="Background" Value="#E6212938" />
+            <Setter Property="BorderBrush" Value="#FFEEFF36" />
+        </Style>
+    </Window.Styles>
 
     <Window.Background>
         <ImageBrush Source="/Assets/dbw59.jpg" Stretch="UniformToFill" />
@@ -73,36 +221,40 @@
                 x:Name="rightListBorder"
                 Canvas.Left="1830"
                 Canvas.Top="173"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Center"
-                BorderBrush="Red"
+                Width="90"
+                Height="700"
+                Padding="2"
+                Background="#B30B0F16"
+                BorderBrush="#405B6C7D"
+                BorderThickness="1"
+                ClipToBounds="True"
                 CornerRadius="4"
                 IsVisible="{Binding RightListIsVisible}">
                 <ListBox
                     x:Name="rightList"
                     Padding="0"
                     HorizontalAlignment="Stretch"
-                    VerticalAlignment="Center"
+                    VerticalAlignment="Stretch"
                     Background="Transparent"
                     BorderThickness="0"
                     ItemsSource="{Binding RightList}"
-                    PointerReleased="rightList_PointerReleased"
                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                    ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Border Classes.selected="{Binding Selected}" CornerRadius="5">
-                                <Border.Styles>
-                                    <Style Selector="Border">
-                                        <Setter Property="BorderBrush" Value="Transparent" />
-                                    </Style>
-                                    <Style Selector="Border.selected">
-                                        <Setter Property="BorderBrush" Value="Red" />
-                                    </Style>
-                                </Border.Styles>
-                            </Border>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
+                    ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                    SelectionChanged="rightList_SelectionChanged"
+                    SelectionMode="Single">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="0,3" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="VerticalContentAlignment" Value="Center" />
+                        </Style>
+                        <Style Selector="ListBoxItem:selected">
+                            <Setter Property="Background" Value="Transparent" />
+                        </Style>
+                    </ListBox.Styles>
                 </ListBox>
             </Border>
             <Border

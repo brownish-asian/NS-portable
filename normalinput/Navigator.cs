@@ -50,7 +50,6 @@ public class Navigator
     public event Action<Direct>? ChangeBackgroundPlease;
 
     public event Action? ListRequestChanged;
-    public RightListRequest Options;
 
     public Verse CurrentVerse { get; private set; }
 
@@ -64,7 +63,6 @@ public class Navigator
     {
         _database = database;
         _aliasCatalog = aliasCatalog;
-        Options = new RightListRequest { Kind = RightListKind.SearchResults };
 
         Verse? initialVerse = _database.GetVerse(
             defaultBook,

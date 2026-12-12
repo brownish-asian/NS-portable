@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -92,7 +93,7 @@ public partial class MainViewModel : ViewModelBase
         _manager = new Manager(_linguist, _navigator, _database);
 
         _manager.ListChanged += ListUpdate;
-        _navigator.DisplaySearchResults += OnSearch
+        _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
     }
 
     public void HandleKeyPress(KeyEventArgs e)
@@ -126,6 +127,7 @@ public partial class MainViewModel : ViewModelBase
         TranslationText = _database.TranslationName().ToUpper();
         ModeText = _linguist.ModeString();
         BufferText = _linguist.CurrentCommandInfo();
+        BufferState = _linguist.GetCommandVisualState(IsClassicTheme);
 
         AdjustVerseFontSize();
         _manager.UpdateList();
@@ -139,13 +141,60 @@ public partial class MainViewModel : ViewModelBase
     }
 
     private void OnSearchResultsDisplayed(State state)
-{
-    // Tell Linguist whether a usable search result collection exists.
-    _linguist.SetSearchResultsAvailable(
-        _navigator.LocatedVerses().Count > 0);
+    {
+        // Tell Linguist whether a usable search result collection exists.
+        _linguist.SetSearchResultsAvailable(
+            _navigator.LocatedVerses().Count > 0);
 
-    _manager.UpdateList();
-}
+        _manager.UpdateList();
+    }
+
+    public void HandleRightListItemClick(object? item)
+    {
+        switch (item)
+        {
+            case Verse clickedVerse:
+                _navigator.SetCurrentVerse(clickedVerse);
+                InterfaceUpdate();
+                break;
+
+            case BookNameEntry clickedBook:
+                _linguist.ClearSuggestionInput();
+                _navigator.ProcessCommand(new Command
+                {
+                    Mode = State.B,
+                    Quantity = clickedBook.BookId,
+                    Direction = Direct.Absolute
+                });
+                InterfaceUpdate();
+                break;
+
+            case QuantifierEntry clickedQuantifier:
+                EntireCommandStatus status = _linguist.Feed(clickedQuantifier.Char);
+
+                if (status == EntireCommandStatus.Valid)
+                {
+                    Command? command = _linguist.TakeCommand();
+                    if (command is not null)
+                        _navigator.ProcessCommand(command);
+                }
+
+                InterfaceUpdate();
+                break;
+
+            case AliasSuggestion clickedAlias:
+                if (_navigator.SetCurrentVerseByAlias(clickedAlias.Alias))
+                {
+                    _linguist.ClearSuggestionInput();
+                    InterfaceUpdate();
+                }
+                break;
+
+            // Mark entries are displayed here as a reference, as in the WPF list.
+            case MarkEntry:
+                break;
+        }
+    }
 
     private void AdjustVerseFontSize(bool force = false)
     {

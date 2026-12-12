@@ -23,6 +23,21 @@ public partial class MainWindow : Window
       }
     }
 
+    private void rightList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+      // Clear the visual selection immediately so the same row can be clicked again.
+      object? selectedItem = rightList.SelectedItem;
+      if (selectedItem is null)
+        return;
+
+      rightList.SelectedItem = null;
+
+      if (DataContext is MainViewModel vm)
+      {
+        vm.HandleRightListItemClick(selectedItem);
+      }
+    }
+
     protected override void OnLoaded(RoutedEventArgs e)
     {
       base.OnLoaded(e);
