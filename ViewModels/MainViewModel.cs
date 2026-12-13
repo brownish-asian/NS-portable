@@ -22,6 +22,13 @@ public partial class MainViewModel : ViewModelBase
     private static readonly Typeface VerseTypeface =
         new("Arial", FontStyle.Normal, FontWeight.Bold);
 
+    // Match the WPF Classic search highlights: Query -> command buffer,
+    // Filter -> filter strip, Choice -> result list.
+    private static readonly IBrush NormalBufferBorderBrush = Brushes.Transparent;
+    private static readonly IBrush NormalRightListBorderBrush = Brushes.Transparent;
+    private static readonly IBrush NormalBottomListBorderBrush = Brushes.Transparent;
+    private static readonly IBrush SearchAccentBrush = Brushes.Yellow;
+
     private double lastMeasuredVerseWidth;
     private double lastMeasuredVerseHeight;
     private string lastMeasuredVerseText = "";
@@ -81,6 +88,21 @@ public partial class MainViewModel : ViewModelBase
     private bool _refreshSearchBoxIsVisible;
 
     [ObservableProperty]
+    private IBrush _bufferBoxBorderBrush = NormalBufferBorderBrush;
+
+    [ObservableProperty]
+    private IBrush _rightListBorderBrush = NormalRightListBorderBrush;
+
+    [ObservableProperty]
+    private IBrush _bottomListBorderBrush = NormalBottomListBorderBrush;
+
+    [ObservableProperty]
+    private string _searchSummaryText = string.Empty;
+
+    [ObservableProperty]
+    private bool _searchSummaryIsVisible;
+
+    [ObservableProperty]
     private bool _hintsAreVisible = true;
 
     [ObservableProperty]
@@ -92,6 +114,8 @@ public partial class MainViewModel : ViewModelBase
     private bool _globalUiVisible = true;
     private bool _searchUiRequestedVisible;
     private bool _enterVisible;
+    private State? _lastRenderedListState;
+    private bool _lastRenderedRightListVisible;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIncomplete))]
@@ -105,6 +129,10 @@ public partial class MainViewModel : ViewModelBase
     public bool IsValid => BufferState == CommandVisualState.Valid;
     public bool IsValidSubtle => BufferState == CommandVisualState.ValidSubtle;
 
+    // The view listens for this after keyboard-driven result movement so it
+    // can scroll the selected result into view without coupling the VM to UI.
+    public event Action<Verse?>? SearchSelectionChanged;
+
     public MainViewModel()
     {
         _aliasCatalogue = new AliasCatalogue();
@@ -116,6 +144,7 @@ public partial class MainViewModel : ViewModelBase
 
         _manager.ListChanged += ListUpdate;
         _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
+        _navigator.UserScrolledSomewhere += OnUserScrolledSomewhere;
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
         _linguist.PressEnterVisibilityChanged += OnPressEnterVisibilityChanged;
@@ -123,7 +152,14 @@ public partial class MainViewModel : ViewModelBase
 
     public void HandleKeyPress(KeyEventArgs e)
     {
-        HandleInputCharacter(_inputHandler.ProcessKey(e));
+        char input = _inputHandler.ProcessKey(e);
+
+        // InputHandler uses NUL for keys that have no command representation.
+        // Never feed that sentinel into Query/Choice mode as searchable text.
+        if (input == '\0')
+            return;
+
+        HandleInputCharacter(input);
     }
 
     private void HandleInputCharacter(char input)
@@ -158,27 +194,55 @@ public partial class MainViewModel : ViewModelBase
 
         AdjustVerseFontSize();
         _manager.UpdateList();
+        UpdateSearchVisualState();
     }
 
 
     private void ListUpdate()
     {
+        State currentState = _linguist.getState();
+        bool wasRightListVisible = _lastRenderedRightListVisible;
+
         RightList = _manager.Items;
         RightListIsVisible = _manager.Visibility;
         BottomList = _manager.BottomItems;
         BottomListIsVisible = _manager.BottomVisibility;
+        UpdateSearchVisualState();
+
+        // Choice results are inserted only after the user tabs into that view.
+        // Scroll once when the panel first appears (or is made visible again),
+        // while individual j/k/G movements are handled by Navigator's event.
+        bool choicePanelJustBecameVisible =
+            _searchUiRequestedVisible &&
+            currentState == State.Choice &&
+            _linguist.SearchResultsAvailable &&
+            RightListIsVisible &&
+            (_lastRenderedListState != State.Choice || !wasRightListVisible);
+
+        _lastRenderedListState = currentState;
+        _lastRenderedRightListVisible = RightListIsVisible;
+
+        if (choicePanelJustBecameVisible)
+            OnUserScrolledSomewhere();
     }
 
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
         _globalUiVisible = visible;
         UpdateSearchHintsAndPromptVisibility();
+        UpdateSearchVisualState();
     }
 
     private void OnSearchUiVisibilityChanged(bool visible)
     {
         _searchUiRequestedVisible = visible;
+
+        // A new search session must not show the previous session's count.
+        if (visible)
+            SearchSummaryText = string.Empty;
+
         UpdateSearchHintsAndPromptVisibility();
+        UpdateSearchVisualState();
     }
 
     private void OnPressEnterVisibilityChanged(bool visible)
@@ -193,6 +257,9 @@ public partial class MainViewModel : ViewModelBase
         // Global UI && Search UI requested && parser says the draft can submit.
         RefreshSearchBoxIsVisible =
             _globalUiVisible && _searchUiRequestedVisible && _enterVisible;
+        SearchSummaryIsVisible =
+            _globalUiVisible && _searchUiRequestedVisible &&
+            !string.IsNullOrWhiteSpace(SearchSummaryText);
         HintsAreVisible = _globalUiVisible;
 
         if (_searchUiRequestedVisible)
@@ -210,10 +277,64 @@ public partial class MainViewModel : ViewModelBase
     private void OnSearchResultsDisplayed(State state)
     {
         // Tell Linguist whether a usable search result collection exists.
-        _linguist.SetSearchResultsAvailable(
-            _navigator.LocatedVerses().Count > 0);
+        var results = _navigator.LocatedVerses();
+        _linguist.SetSearchResultsAvailable(results.Count > 0);
+
+        string query = _navigator.ActualSearchQuery();
+        SearchSummaryText = results.Count switch
+        {
+            0 => $"\"{query}\" : No results found",
+            1 => $"\"{query}\" : 1 result found",
+            _ => $"\"{query}\" : {results.Count} results found"
+        };
+        SearchSummaryIsVisible = _globalUiVisible && _searchUiRequestedVisible;
 
         _manager.UpdateList();
+        UpdateSearchVisualState();
+    }
+
+    private void OnUserScrolledSomewhere()
+    {
+        var results = _navigator.LocatedVerses();
+        int selectedIndex = _navigator.SelectedSearchIndex();
+
+        Verse? selectedVerse = selectedIndex >= 0 && selectedIndex < results.Count
+            ? results[selectedIndex]
+            : null;
+
+        SearchSelectionChanged?.Invoke(selectedVerse);
+    }
+
+    private void UpdateSearchVisualState()
+    {
+        BufferBoxBorderBrush = NormalBufferBorderBrush;
+        RightListBorderBrush = NormalRightListBorderBrush;
+        BottomListBorderBrush = NormalBottomListBorderBrush;
+
+        if (!_globalUiVisible || !_searchUiRequestedVisible)
+            return;
+
+        State state = _linguist.getState();
+        switch (state)
+        {
+            case State.Query:
+                // Requested accent: a yellow outline around the query box.
+                BufferBoxBorderBrush = SearchAccentBrush;
+                break;
+
+            case State.Filter:
+                if (BottomListIsVisible && BottomList.Count > 0)
+                    BottomListBorderBrush = SearchAccentBrush;
+                break;
+
+            case State.Choice:
+                if (_linguist.SearchResultsAvailable &&
+                    RightListIsVisible && RightList.Count > 0)
+                {
+                    RightListBorderBrush = SearchAccentBrush;
+                }
+                break;
+        }
     }
 
     public void HandleRightListItemClick(object? item)

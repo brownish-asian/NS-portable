@@ -371,6 +371,23 @@ public class Navigator
 
     public void SetCurrentVerse(Verse verse)
     {
+        // Keep mouse selection and keyboard selection synchronized. A clicked
+        // search result becomes the current highlighted row, so subsequent
+        // j/k/G navigation continues from the verse the user actually chose.
+        int clickedIndex = filteringListedVerses.FindIndex(candidate =>
+            candidate.BookId == verse.BookId &&
+            candidate.Chapter == verse.Chapter &&
+            candidate.VerseNumber == verse.VerseNumber);
+
+        if (clickedIndex >= 0)
+        {
+            if (choiceVerseIndex >= 0 && choiceVerseIndex < filteringListedVerses.Count)
+                filteringListedVerses[choiceVerseIndex].Selected = false;
+
+            choiceVerseIndex = clickedIndex;
+            filteringListedVerses[choiceVerseIndex].Selected = true;
+        }
+
         // Search results are location-only objects. Resolve full biblical data
         // only when the result becomes the active verse.
         if (!SetCurrentVerseAt(

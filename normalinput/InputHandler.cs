@@ -70,6 +70,11 @@ namespace navigationshurely.normalinput
       if (alt || modifiers.HasFlag(KeyModifiers.Meta))
         return '\0';
 
+      if (key == Key.Enter)
+      {
+        return '\n';
+      }
+
       if (key == Key.Tab && shift)
         return InputKeyTokens.ShiftTab;
 

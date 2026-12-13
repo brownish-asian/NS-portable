@@ -15,8 +15,6 @@
     Focusable="True"
     Icon="/Assets/avalonia-logo.ico"
     mc:Ignorable="d">
-
-
     <!--
         The right list is a mixed collection. Avalonia chooses the template
         that matches each item's runtime type.
@@ -152,7 +150,9 @@
                 Background="#B30B0F16"
                 BorderBrush="#60708090"
                 BorderThickness="1"
-                CornerRadius="5">
+                Classes="searchFilterChip"
+                CornerRadius="5"
+                Cursor="Hand">
                 <TextBlock
                     VerticalAlignment="Center"
                     FontFamily="Consolas"
@@ -199,6 +199,7 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="5" />
             <Setter Property="Padding" Value="4,9" />
+            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.rightListItem:pointerover">
             <Setter Property="Background" Value="#E61A2230" />
@@ -206,7 +207,13 @@
         </Style>
         <Style Selector="Border.rightListItem.selected">
             <Setter Property="Background" Value="#E6212938" />
+            <Setter Property="BorderBrush" Value="Red" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <Style Selector="Border.searchFilterChip:pointerover">
+            <Setter Property="Background" Value="#E61A2230" />
             <Setter Property="BorderBrush" Value="#FFEEFF36" />
+            <Setter Property="BorderThickness" Value="2" />
         </Style>
     </Window.Styles>
 
@@ -259,7 +266,7 @@
 
             <TextBlock
                 x:Name="ModeBox"
-                Canvas.Right="40"
+                Canvas.Right="30"
                 Canvas.Bottom="80"
                 FontSize="30"
                 FontWeight="Bold"
@@ -272,8 +279,8 @@
                 Width="90"
                 Height="700"
                 Padding="2"
-                Background="#B30B0F16"
-                BorderBrush="#405B6C7D"
+                Background="Transparent"
+                BorderBrush="{Binding RightListBorderBrush}"
                 BorderThickness="1"
                 ClipToBounds="True"
                 CornerRadius="4"
@@ -284,7 +291,6 @@
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     Background="Transparent"
-                    BorderThickness="0"
                     ItemsSource="{Binding RightList}"
                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                     ScrollViewer.VerticalScrollBarVisibility="Hidden"
@@ -305,6 +311,22 @@
                     </ListBox.Styles>
                 </ListBox>
             </Border>
+
+            <!--  Search result count mirrors the WPF frequency indicator.  -->
+            <TextBlock
+                x:Name="searchSummaryBox"
+                Canvas.Right="30"
+                Canvas.Bottom="180"
+                Width="240"
+                FontFamily="Consolas"
+                FontSize="17"
+                FontWeight="Bold"
+                Foreground="#FF9FCBDF"
+                IsVisible="{Binding SearchSummaryIsVisible}"
+                Text="{Binding SearchSummaryText}"
+                TextAlignment="Right"
+                TextWrapping="Wrap" />
+
             <!--
                 The horizontal bottom list switches between active search
                 filters and the SPACE / j / k movement endings. Manager owns
@@ -318,7 +340,7 @@
                 Height="58"
                 Padding="2"
                 Background="Transparent"
-                BorderBrush="Transparent"
+                BorderBrush="{Binding BottomListBorderBrush}"
                 BorderThickness="1"
                 ClipToBounds="True"
                 CornerRadius="5"
@@ -371,10 +393,10 @@
 
             <Border
                 x:Name="BufferBoxBorder"
-                Canvas.Right="50"
+                Canvas.Right="30"
                 Canvas.Bottom="50"
                 Padding="2"
-                BorderBrush="#20FFFFFF"
+                BorderBrush="{Binding BufferBoxBorderBrush}"
                 BorderThickness="2"
                 CornerRadius="4">
                 <TextBlock
@@ -384,6 +406,7 @@
                     Classes.valid="{Binding IsValid}"
                     Classes.validSubtle="{Binding IsValidSubtle}"
                     FontSize="20"
+                    FontWeight="Bold"
                     Foreground="Black"
                     Text="{Binding BufferText}">
                     <TextBlock.Styles>

@@ -81,6 +81,16 @@ namespace navigationshurely.normalinput
       ['m'] = 15,
       ['q'] = 20,
       ['x'] = 100,
+      ['U'] = 111,
+      ['D'] = 22,
+      ['T'] = 33,
+      ['A'] = 44,
+      ['I'] = 55,
+      ['S'] = 66,
+      ['E'] = 77,
+      ['O'] = 88,
+      ['N'] = 99,
+
     };
 
     public Dictionary<char, int> LinguistFastQuantifiers => FastQuantifiers;

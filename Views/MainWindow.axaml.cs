@@ -1,6 +1,8 @@
 using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using navigationshurely.data;
 using navigationshurely.ViewModels;
 
 namespace navigationshurely.Views;
@@ -10,17 +12,35 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // Tunnel keyboard input before ListBox (or another focused child) can
+        // consume navigation keys. This mirrors WPF PreviewKeyDown and keeps
+        // the search parser in control of Tab, Enter, arrows and Ctrl chords.
+        AddHandler(KeyDownEvent, MainWindow_PreviewKeyDown, RoutingStrategies.Tunnel);
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private void MainWindow_PreviewKeyDown(object? sender, KeyEventArgs e)
     {
-      base.OnKeyDown(e);
+        if (DataContext is MainViewModel vm)
+            vm.HandleKeyPress(e);
 
-      if (DataContext is MainViewModel vm)
-      {
-        vm.HandleKeyPress(e);
+        // The main window owns keyboard input, just like the WPF application.
         e.Handled = true;
-      }
+    }
+
+    private void OnSearchSelectionChanged(Verse? verse)
+    {
+        if (verse is null)
+            return;
+
+        // The first search submission happens in Filter mode, before the
+        // results ListBox is populated. Ignore that notification; ListUpdate
+        // will announce the selected verse again when Choice mode is shown.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (rightList.IsVisible && rightList.Items.Contains(verse))
+                rightList.ScrollIntoView(verse);
+        });
     }
 
     private void rightList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -57,6 +77,7 @@ public partial class MainWindow : Window
 
       if (DataContext is MainViewModel vm)
       {
+        vm.SearchSelectionChanged += OnSearchSelectionChanged;
         vm.Introduction();
       }
     }
