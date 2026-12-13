@@ -9,6 +9,11 @@ using navigationshurely.normalmodels;
 
 namespace navigationshurely.list;
 
+/// <summary>
+/// Builds the two auxiliary lists used by the main window and owns their
+/// visibility rules. It deliberately contains no Avalonia controls: the
+/// ViewModel binds to these collections and visibility values.
+/// </summary>
 public class Manager
 {
     private readonly Linguist _linguist;
@@ -17,19 +22,29 @@ public class Manager
 
     // These control which type of list is currently allowed.
     private bool _globalUiVisible = true;
-    private bool _searchUiRequestedVisible = false;
-    private bool _marksVisible = false;
+    private bool _searchUiRequestedVisible;
+    private bool _marksVisible;
     private bool _optionsVisible = true;
 
-    // The actual list that MainViewModel receives.
+    private static readonly MovementEnderEntry[] MovementEnderOptions =
+    [
+        new() { Character = ' ', Shortcut = "SPACE", Meaning = " - absolute" },
+        new() { Character = 'j', Shortcut = "j", Meaning = " - down" },
+        new() { Character = 'k', Shortcut = "k", Meaning = " - up" }
+    ];
+
+    // Main (right-hand) list. It is intentionally mixed-type because it
+    // contains verses, marks, and navigation suggestions.
     public ObservableCollection<object?> Items { get; private set; } = new();
+    public bool Visibility { get; private set; }
 
-    // Whether the right-hand list should currently be visible.
-    public bool Visibility { get; private set; } = false;
+    // Bottom (horizontal) list. Search filters are strings; movement endings
+    // use MovementEnderEntry so the ViewModel can distinguish the two actions.
+    public ObservableCollection<object?> BottomItems { get; private set; } = new();
+    public bool BottomVisibility { get; private set; }
 
-    // Tells MainViewModel that the list or its visibility has changed.
+    // Tells MainViewModel that either list or its visibility has changed.
     public event Action? ListChanged;
-
 
     public Manager(
         Linguist linguist,
@@ -40,16 +55,13 @@ public class Manager
         _navigator = navigator;
         _database = database;
 
-        // Listen for changes that originate outside Manager.
         _linguist.ShowMarks += OnMarksVisibilityChanged;
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
-
-        // Navigator uses this event when global UI visibility changes.
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
+        _navigator.FiltersHaveChanged += OnFiltersHaveChanged;
 
         UpdateList();
     }
-
 
     // =========================================================
     // EVENT HANDLERS
@@ -73,6 +85,10 @@ public class Manager
         UpdateList();
     }
 
+    private void OnFiltersHaveChanged()
+    {
+        UpdateList();
+    }
 
     // =========================================================
     // MAIN LIST UPDATE
@@ -80,14 +96,8 @@ public class Manager
 
     public void UpdateList()
     {
-        List<object?> newItems = new();
-
         State currentState = _linguist.getState();
-
-
-        // =====================================================
-        // 1. SEARCH RESULTS
-        // =====================================================
+        List<object?> newItems = new();
 
         bool showSearchResults =
             _searchUiRequestedVisible &&
@@ -97,20 +107,11 @@ public class Manager
         if (showSearchResults)
         {
             foreach (Verse verse in _navigator.LocatedVerses())
-            {
                 newItems.Add(verse);
-            }
         }
-
-
-        // =====================================================
-        // 2. SAVED MARKS
-        // =====================================================
-
         else if (!_searchUiRequestedVisible && _marksVisible)
         {
-            foreach (var pair in _navigator.BookMarks()
-                .OrderBy(pair => pair.Key))
+            foreach (var pair in _navigator.BookMarks().OrderBy(pair => pair.Key))
             {
                 newItems.Add(new MarkEntry
                 {
@@ -121,112 +122,114 @@ public class Manager
                 });
             }
         }
-
-
-        // =====================================================
-        // 3. NAVIGATION OPTIONS
-        // =====================================================
-
-        else if (
-            !_searchUiRequestedVisible &&
-            !_marksVisible &&
-            _optionsVisible)
+        else if (!_searchUiRequestedVisible && !_marksVisible && _optionsVisible)
         {
             UpdateNavigationOptions(newItems, currentState);
         }
 
-
-        // =====================================================
-        // 4. APPLY RESULTS
-        // =====================================================
-
         Items = new ObservableCollection<object?>(newItems);
+
+        // Match the WPF behaviour: the right-hand container can remain visible
+        // for an active marks view or an enabled navigation-options mode even
+        // when that mode currently has no rows. Search results are stricter:
+        // they must belong to the current submitted draft and have rows.
+        bool showNavigationOptions =
+            _optionsVisible &&
+            (IsChapterOrVerseMode(currentState) ||
+             _linguist.BookAliasSuggestionPrefix() != null ||
+             _linguist.AliasSuggestionPrefix() != null);
 
         Visibility =
             _globalUiVisible &&
-            newItems.Count > 0;
+            (showSearchResults && newItems.Count > 0 ||
+             (!_searchUiRequestedVisible && _marksVisible) ||
+             showNavigationOptions);
 
+        UpdateBottomList(currentState);
         ListChanged?.Invoke();
     }
 
+    private void UpdateBottomList(State currentState)
+    {
+        List<object?> newItems = new();
+
+        bool showSearchFilters =
+            _globalUiVisible &&
+            _searchUiRequestedVisible;
+
+        bool showMovementEnders =
+            _globalUiVisible &&
+            _optionsVisible &&
+            !_searchUiRequestedVisible &&
+            IsChapterOrVerseMode(currentState);
+
+        if (showSearchFilters)
+        {
+            foreach (string filter in _navigator.GetActiveSearchFilters())
+                newItems.Add(filter);
+        }
+        else if (showMovementEnders)
+        {
+            foreach (MovementEnderEntry option in MovementEnderOptions)
+                newItems.Add(option);
+        }
+
+        BottomItems = new ObservableCollection<object?>(newItems);
+        BottomVisibility = newItems.Count > 0;
+    }
 
     // =========================================================
     // NAVIGATION OPTION SELECTION
     // =========================================================
 
-    private void UpdateNavigationOptions(
-        List<object?> items,
-        State currentState)
+    private void UpdateNavigationOptions(List<object?> items, State currentState)
     {
-        // -----------------------------------------------------
         // BOOK MODE
-        // -----------------------------------------------------
-
         string? bookPrefix = _linguist.BookAliasSuggestionPrefix();
-
         if (bookPrefix != null)
         {
             var suggestions = _linguist.GetBookAliasSuggestions(bookPrefix);
-
             foreach (var suggestion in suggestions)
             {
                 items.Add(new BookNameEntry
                 {
                     BookAlias = suggestion.Key,
-
                     BookId = suggestion.Value,
-
                     ProperBookName = Verse.GetBookTitle(
                         suggestion.Value,
                         _database.TranslationNumber())
                 });
             }
-
             return;
         }
 
-
-        // -----------------------------------------------------
         // CHAPTER / VERSE MODE
-        // -----------------------------------------------------
-
-        if (currentState == State.C || currentState == State.V)
+        if (IsChapterOrVerseMode(currentState))
         {
             var quantifiers = _linguist.GetMovementQuantifierOptions();
-
             foreach (var quantifier in quantifiers)
             {
                 items.Add(new QuantifierEntry
                 {
                     Char = quantifier.Key,
-
                     Quantity = quantifier.Value,
-
                     IsFastQuantifier = quantifier.Value >= 10
                 });
             }
-
             return;
         }
 
-
-        // -----------------------------------------------------
         // SEMICOLON MODE
-        // -----------------------------------------------------
-
         string? aliasPrefix = _linguist.AliasSuggestionPrefix();
+        if (aliasPrefix == null)
+            return;
 
-        if (aliasPrefix != null)
-        {
-            var suggestions = _navigator.GetAliasSuggestions(aliasPrefix);
-
-            foreach (AliasSuggestion suggestion in suggestions)
-            {
-                items.Add(suggestion);
-            }
-        }
+        foreach (AliasSuggestion suggestion in _navigator.GetAliasSuggestions(aliasPrefix))
+            items.Add(suggestion);
     }
 
+    private static bool IsChapterOrVerseMode(State currentState) =>
+        currentState == State.C || currentState == State.V;
 
     // =========================================================
     // EXTERNAL SETTINGS

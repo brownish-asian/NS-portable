@@ -38,6 +38,19 @@ public partial class MainWindow : Window
       }
     }
 
+    private void bottomList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+      object? selectedItem = bottomList.SelectedItem;
+      if (selectedItem is null)
+        return;
+
+      // Clear selection immediately so the same chip can be clicked again.
+      bottomList.SelectedItem = null;
+
+      if (DataContext is MainViewModel vm)
+        vm.HandleBottomListItemClick(selectedItem);
+    }
+
     protected override void OnLoaded(RoutedEventArgs e)
     {
       base.OnLoaded(e);

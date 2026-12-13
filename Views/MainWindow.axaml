@@ -6,6 +6,7 @@
     xmlns:data="using:navigationshurely.data"
     xmlns:list="using:navigationshurely.list"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:system="using:System"
     xmlns:vm="using:navigationshurely.ViewModels"
     Title="navigationshurely"
     d:DesignHeight="450"
@@ -142,6 +143,53 @@
                 </StackPanel>
             </Border>
         </DataTemplate>
+
+        <!--  Search filter chips in the bottom list  -->
+        <DataTemplate DataType="{x:Type system:String}">
+            <Border
+                Margin="3,0"
+                Padding="9,5"
+                Background="#B30B0F16"
+                BorderBrush="#60708090"
+                BorderThickness="1"
+                CornerRadius="5">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontFamily="Consolas"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Foreground="#F1F5F9"
+                    Text="{Binding}"
+                    TextAlignment="Center" />
+            </Border>
+        </DataTemplate>
+
+        <!--  Chapter / verse command endings  -->
+        <DataTemplate DataType="{x:Type list:MovementEnderEntry}">
+            <Border
+                Margin="3,0"
+                Padding="9,5"
+                Background="#B30B0F16"
+                BorderBrush="#60708090"
+                BorderThickness="1"
+                CornerRadius="5">
+                <StackPanel Orientation="Horizontal" Spacing="3">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="14"
+                        FontWeight="Bold"
+                        Foreground="#FFEEFF36"
+                        Text="{Binding Shortcut}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="14"
+                        Foreground="#F1F5F9"
+                        Text="{Binding Meaning}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.DataTemplates>
 
     <Window.Styles>
@@ -257,6 +305,70 @@
                     </ListBox.Styles>
                 </ListBox>
             </Border>
+            <!--
+                The horizontal bottom list switches between active search
+                filters and the SPACE / j / k movement endings. Manager owns
+                its contents and visibility; this view only presents them.
+            -->
+            <Border
+                x:Name="bottomListBorder"
+                Canvas.Left="30"
+                Canvas.Top="946"
+                Width="1500"
+                Height="58"
+                Padding="2"
+                Background="Transparent"
+                BorderBrush="Transparent"
+                BorderThickness="1"
+                ClipToBounds="True"
+                CornerRadius="5"
+                IsVisible="{Binding BottomListIsVisible}">
+                <ListBox
+                    x:Name="bottomList"
+                    Padding="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    ItemsSource="{Binding BottomList}"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                    SelectionChanged="bottomList_SelectionChanged"
+                    SelectionMode="Single">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="HorizontalAlignment" Value="Left" />
+                            <Setter Property="HorizontalContentAlignment" Value="Center" />
+                            <Setter Property="VerticalContentAlignment" Value="Center" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                        <Style Selector="ListBoxItem:selected">
+                            <Setter Property="Background" Value="Transparent" />
+                        </Style>
+                    </ListBox.Styles>
+                </ListBox>
+            </Border>
+
+            <!--  Only shown when the parser has an edited, submit-ready draft.  -->
+            <TextBlock
+                x:Name="refreshSearchBox"
+                Canvas.Left="650"
+                Canvas.Top="1011"
+                Width="620"
+                FontFamily="Consolas"
+                FontSize="16"
+                FontWeight="Bold"
+                Foreground="#FFEEFF36"
+                IsVisible="{Binding RefreshSearchBoxIsVisible}"
+                Text="Press [Enter] to refresh search"
+                TextAlignment="Center" />
+
             <Border
                 x:Name="BufferBoxBorder"
                 Canvas.Right="50"
@@ -304,17 +416,19 @@
             </Border>
             <StackPanel
                 Canvas.Left="100"
-                Canvas.Bottom="80"
+                Canvas.Top="1010"
                 Orientation="Vertical"
                 Spacing="5">
                 <TextBlock
                     x:Name="HintBoxOne"
                     FontSize="25"
-                    Text="Hint one" />
+                    IsVisible="{Binding HintsAreVisible}"
+                    Text="{Binding HintTextOne}" />
                 <TextBlock
                     x:Name="HintBoxTwo"
                     FontSize="25"
-                    Text="Hint two" />
+                    IsVisible="{Binding HintsAreVisible}"
+                    Text="{Binding HintTextTwo}" />
 
             </StackPanel>
         </Canvas>

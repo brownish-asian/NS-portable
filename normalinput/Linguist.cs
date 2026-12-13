@@ -1624,6 +1624,74 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       justANormalStateChange = true;
     }
 
+    /// <summary>
+    /// Edits the active search draft from a bottom-list filter chip. Location
+    /// filters are removed; the always-present language/order/case chips cycle
+    /// through their supported values. The resulting normal parser command is
+    /// consumed by MainViewModel and sent through Navigator like keyboard input.
+    /// </summary>
+    public bool RemoveSearchFilter(string filterLabel)
+    {
+      if (state != State.Query && state != State.Filter && state != State.Choice)
+        return false;
+
+      string key = filterLabel.Trim();
+      int fieldIndex = key.StartsWith("Book:", StringComparison.OrdinalIgnoreCase) ? 1 :
+        key.StartsWith("Chapter:", StringComparison.OrdinalIgnoreCase) ? 2 :
+        key.StartsWith("Verse:", StringComparison.OrdinalIgnoreCase) ? 3 :
+        key.StartsWith("Testament:", StringComparison.OrdinalIgnoreCase) ? 4 :
+        key.StartsWith("Language:", StringComparison.OrdinalIgnoreCase) ? 5 :
+        key.StartsWith("Order:", StringComparison.OrdinalIgnoreCase) ? 6 :
+        key.StartsWith("Match-case:", StringComparison.OrdinalIgnoreCase) ? 7 : -1;
+
+      if (fieldIndex < 1)
+        return false;
+
+      string[] parts = wholeQueryWithCommas.Split(',');
+      if (parts.Length != 8)
+        return false;
+
+      switch (fieldIndex)
+      {
+        case 5: // Tagalog -> English -> current translation -> Tagalog
+          parts[fieldIndex] = parts[fieldIndex] switch
+          {
+            "lt" => "le",
+            "le" => "lc",
+            _ => "lt"
+          };
+          break;
+        case 6: // Strict <-> Any
+          parts[fieldIndex] = string.Equals(parts[fieldIndex], "oa", StringComparison.OrdinalIgnoreCase)
+            ? "os"
+            : "oa";
+          break;
+        case 7: // Match-case False <-> True
+          parts[fieldIndex] = string.Equals(parts[fieldIndex], "mt", StringComparison.OrdinalIgnoreCase)
+            ? "mf"
+            : "mt";
+          break;
+        default:
+          if (string.IsNullOrEmpty(parts[fieldIndex]))
+            return false;
+          parts[fieldIndex] = string.Empty;
+          break;
+      }
+
+      wholeQueryWithCommas = string.Join(',', parts);
+      searchQuery = parts[0];
+      state = State.Filter;
+      parseState = ParseState.Start;
+      commandBuffer = string.Empty;
+      quantifier = 0;
+      activeFilter = null;
+      commandString = string.Empty;
+      validity = EntireCommandStatus.Valid;
+      NotifySearchDraftVisibilityChanged();
+      AFilterWasChanged();
+      return true;
+    }
+
     public string CurrentSearchDraft => wholeQueryWithCommas;
 
     private static bool IsPrivateUseInputToken(char value) =>

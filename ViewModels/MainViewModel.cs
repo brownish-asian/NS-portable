@@ -72,6 +72,28 @@ public partial class MainViewModel : ViewModelBase
     private bool _rightListIsVisible;
 
     [ObservableProperty]
+    private ObservableCollection<object?> _bottomList = new ObservableCollection<object?>();
+
+    [ObservableProperty]
+    private bool _bottomListIsVisible;
+
+    [ObservableProperty]
+    private bool _refreshSearchBoxIsVisible;
+
+    [ObservableProperty]
+    private bool _hintsAreVisible = true;
+
+    [ObservableProperty]
+    private string _hintTextOne = "[space];f for help";
+
+    [ObservableProperty]
+    private string _hintTextTwo = "[space];e to toggle UI";
+
+    private bool _globalUiVisible = true;
+    private bool _searchUiRequestedVisible;
+    private bool _enterVisible;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIncomplete))]
     [NotifyPropertyChangedFor(nameof(IsInvalid))]
     [NotifyPropertyChangedFor(nameof(IsValid))]
@@ -94,23 +116,28 @@ public partial class MainViewModel : ViewModelBase
 
         _manager.ListChanged += ListUpdate;
         _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
+        _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
+        _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
+        _linguist.PressEnterVisibilityChanged += OnPressEnterVisibilityChanged;
     }
 
     public void HandleKeyPress(KeyEventArgs e)
     {
-        char input = _inputHandler.ProcessKey(e);
+        HandleInputCharacter(_inputHandler.ProcessKey(e));
+    }
+
+    private void HandleInputCharacter(char input)
+    {
         EntireCommandStatus status = _linguist.Feed(input);
 
         BufferState = _linguist.GetCommandVisualState(IsClassicTheme);
         if (status == EntireCommandStatus.Valid)
         {
             Command? command = _linguist.TakeCommand();
-
             if (command != null)
-            {
                 _navigator.ProcessCommand(command);
-            }
         }
+
         InterfaceUpdate();
     }
 
@@ -138,6 +165,46 @@ public partial class MainViewModel : ViewModelBase
     {
         RightList = _manager.Items;
         RightListIsVisible = _manager.Visibility;
+        BottomList = _manager.BottomItems;
+        BottomListIsVisible = _manager.BottomVisibility;
+    }
+
+    private void OnGlobalUiVisibilityChanged(bool visible)
+    {
+        _globalUiVisible = visible;
+        UpdateSearchHintsAndPromptVisibility();
+    }
+
+    private void OnSearchUiVisibilityChanged(bool visible)
+    {
+        _searchUiRequestedVisible = visible;
+        UpdateSearchHintsAndPromptVisibility();
+    }
+
+    private void OnPressEnterVisibilityChanged(bool visible)
+    {
+        _enterVisible = visible;
+        UpdateSearchHintsAndPromptVisibility();
+    }
+
+    private void UpdateSearchHintsAndPromptVisibility()
+    {
+        // This mirrors the WPF visibility expression:
+        // Global UI && Search UI requested && parser says the draft can submit.
+        RefreshSearchBoxIsVisible =
+            _globalUiVisible && _searchUiRequestedVisible && _enterVisible;
+        HintsAreVisible = _globalUiVisible;
+
+        if (_searchUiRequestedVisible)
+        {
+            HintTextOne = "Press '/' again to exit Search Mode";
+            HintTextTwo = string.Empty;
+        }
+        else
+        {
+            HintTextOne = "[space];f for help";
+            HintTextTwo = "[space];e to toggle UI";
+        }
     }
 
     private void OnSearchResultsDisplayed(State state)
@@ -192,6 +259,27 @@ public partial class MainViewModel : ViewModelBase
 
             // Mark entries are displayed here as a reference, as in the WPF list.
             case MarkEntry:
+                break;
+        }
+    }
+
+    public void HandleBottomListItemClick(object? item)
+    {
+        switch (item)
+        {
+            case MovementEnderEntry movementEnder:
+                HandleInputCharacter(movementEnder.Character);
+                break;
+
+            case string filterLabel:
+                if (_linguist.RemoveSearchFilter(filterLabel))
+                {
+                    Command? refreshCommand = _linguist.TakeCommand();
+                    if (refreshCommand is not null)
+                        _navigator.ProcessCommand(refreshCommand);
+
+                    InterfaceUpdate();
+                }
                 break;
         }
     }
