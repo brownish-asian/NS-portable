@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using navigationshurely.data;
 using navigationshurely.list;
@@ -29,11 +31,22 @@ public partial class MainViewModel : ViewModelBase
     private static readonly IBrush NormalBottomListBorderBrush = Brushes.Transparent;
     private static readonly IBrush SearchAccentBrush = Brushes.Yellow;
 
+    private static readonly string[] BackgroundAssetNames =
+    [
+        "dbw02.jpg",
+        "dbw04.jpg",
+        "dbw08.jpg",
+        "dbw16.jpg",
+        "dbw17.jpg",
+        "dbw59.jpg"
+    ];
+
+    private readonly Dictionary<string, Bitmap> _backgroundCache = new();
+    private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
+
     private double lastMeasuredVerseWidth;
     private double lastMeasuredVerseHeight;
     private string lastMeasuredVerseText = "";
-
-    private string backgroundImagePath = "Assets/dbw59.jpg";
 
     private readonly InputHandler _inputHandler;
     private readonly BibleDatabase _database;
@@ -50,6 +63,9 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _verseText = "";
+
+    [ObservableProperty]
+    private IImage? _backgroundImage;
 
     [ObservableProperty]
     private string _modeText = "";
@@ -132,6 +148,9 @@ public partial class MainViewModel : ViewModelBase
     // The view listens for this after keyboard-driven result movement so it
     // can scroll the selected result into view without coupling the VM to UI.
     public event Action<Verse?>? SearchSelectionChanged;
+    public event Action? HelpRequested;
+    public event Action<string>? CopyTextRequested;
+    public event Action? ExitRequested;
 
     public MainViewModel()
     {
@@ -146,8 +165,18 @@ public partial class MainViewModel : ViewModelBase
         _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
         _navigator.UserScrolledSomewhere += OnUserScrolledSomewhere;
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
+        _navigator.HelpRequested += () => HelpRequested?.Invoke();
+        _navigator.CopyVerseText += () => CopyTextRequested?.Invoke(_navigator.CurrentVerse.Text);
+        _navigator.CopyVerseName += () => CopyTextRequested?.Invoke(_navigator.CurrentVerse.ToString());
+        _navigator.CopyBothTitleAndText += () => CopyTextRequested?.Invoke(
+            $"{_navigator.CurrentVerse}{Environment.NewLine}{_navigator.CurrentVerse.Text}");
+        _navigator.ChangeBackgroundPlease += OnChangeBackgroundPlease;
+
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
         _linguist.PressEnterVisibilityChanged += OnPressEnterVisibilityChanged;
+        _linguist.QuitRequested += () => ExitRequested?.Invoke();
+
+        SetBackgroundImage();
     }
 
     public void HandleKeyPress(KeyEventArgs e)
@@ -249,6 +278,38 @@ public partial class MainViewModel : ViewModelBase
     {
         _enterVisible = visible;
         UpdateSearchHintsAndPromptVisibility();
+    }
+
+    private void OnChangeBackgroundPlease(Direct direction)
+    {
+        int offset = direction == Direct.Up ? 1 : -1;
+        _backgroundIndex = (_backgroundIndex + offset + BackgroundAssetNames.Length)
+            % BackgroundAssetNames.Length;
+        SetBackgroundImage();
+    }
+
+    private void SetBackgroundImage()
+    {
+        string assetName = BackgroundAssetNames[_backgroundIndex];
+
+        if (!_backgroundCache.TryGetValue(assetName, out Bitmap? bitmap))
+        {
+            Uri assetUri = new($"avares://navigationshurely/Assets/{assetName}");
+            using var stream = AssetLoader.Open(assetUri);
+            bitmap = new Bitmap(stream);
+            _backgroundCache.Add(assetName, bitmap);
+        }
+
+        BackgroundImage = bitmap;
+    }
+
+    public void ReleaseResources()
+    {
+        foreach (Bitmap bitmap in _backgroundCache.Values)
+            bitmap.Dispose();
+
+        _backgroundCache.Clear();
+        BackgroundImage = null;
     }
 
     private void UpdateSearchHintsAndPromptVisibility()

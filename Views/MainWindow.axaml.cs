@@ -1,4 +1,6 @@
+using System;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -9,9 +11,12 @@ namespace navigationshurely.Views;
 
 public partial class MainWindow : Window
 {
+    private HelpWindow? _helpWindow;
+
     public MainWindow()
     {
         InitializeComponent();
+        Closed += MainWindow_Closed;
 
         // Tunnel keyboard input before ListBox (or another focused child) can
         // consume navigation keys. This mirrors WPF PreviewKeyDown and keeps
@@ -78,8 +83,55 @@ public partial class MainWindow : Window
       if (DataContext is MainViewModel vm)
       {
         vm.SearchSelectionChanged += OnSearchSelectionChanged;
+        vm.HelpRequested += OnHelpRequested;
+        vm.CopyTextRequested += OnCopyTextRequested;
+        vm.ExitRequested += OnExitRequested;
         vm.Introduction();
       }
     }
 
+    private void OnHelpRequested()
+    {
+        if (_helpWindow is not null)
+        {
+            _helpWindow.Activate();
+            return;
+        }
+
+        _helpWindow = new HelpWindow();
+        _helpWindow.Closed += (_, _) => _helpWindow = null;
+        _helpWindow.Show(this);
+    }
+
+    private async void OnCopyTextRequested(string text)
+    {
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null)
+                await clipboard.SetTextAsync(text);
+        }
+        catch (Exception)
+        {
+            // Clipboard access can be unavailable on some desktop sessions.
+            // Keep a platform clipboard failure from interrupting navigation.
+        }
+    }
+
+    private void OnExitRequested() => Close();
+
+    private void MainWindow_Closed(object? sender, System.EventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+        {
+            vm.SearchSelectionChanged -= OnSearchSelectionChanged;
+            vm.HelpRequested -= OnHelpRequested;
+            vm.CopyTextRequested -= OnCopyTextRequested;
+            vm.ExitRequested -= OnExitRequested;
+            vm.ReleaseResources();
+        }
+
+        _helpWindow?.Close();
+        _helpWindow = null;
+    }
 }

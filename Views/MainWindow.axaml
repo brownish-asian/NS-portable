@@ -218,7 +218,7 @@
     </Window.Styles>
 
     <Window.Background>
-        <ImageBrush Source="/Assets/dbw59.jpg" Stretch="UniformToFill" />
+        <ImageBrush Source="{Binding BackgroundImage}" Stretch="UniformToFill" />
     </Window.Background>
 
     <Viewbox x:Name="MainGuy" Stretch="Uniform">
@@ -276,8 +276,8 @@
                 x:Name="rightListBorder"
                 Canvas.Left="1830"
                 Canvas.Top="173"
-                Width="90"
-                Height="700"
+                MaxWidth="90"
+                MaxHeight="700"
                 Padding="2"
                 Background="Transparent"
                 BorderBrush="{Binding RightListBorderBrush}"
@@ -287,9 +287,11 @@
                 IsVisible="{Binding RightListIsVisible}">
                 <ListBox
                     x:Name="rightList"
+                    MaxWidth="354"
+                    MaxHeight="694"
                     Padding="0"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
                     Background="Transparent"
                     ItemsSource="{Binding RightList}"
                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -336,8 +338,8 @@
                 x:Name="bottomListBorder"
                 Canvas.Left="30"
                 Canvas.Top="946"
-                Width="1500"
-                Height="58"
+                MaxWidth="1500"
+                MaxHeight="58"
                 Padding="2"
                 Background="Transparent"
                 BorderBrush="{Binding BottomListBorderBrush}"
@@ -347,7 +349,11 @@
                 IsVisible="{Binding BottomListIsVisible}">
                 <ListBox
                     x:Name="bottomList"
+                    MaxWidth="1494"
+                    MaxHeight="52"
                     Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
                     Background="Transparent"
                     BorderThickness="0"
                     ItemsSource="{Binding BottomList}"

@@ -194,9 +194,11 @@ namespace navigationshurely.normalinput
       if (validity == EntireCommandStatus.Invalid)
         return null;
 
-      // Only show suggestions when the parser has confirmed
-      // that the user is currently typing a possible verse alias.
-      if (parseState != ParseState.ReadingSemicolonAlias)
+      // Suggestions are also useful after the first `y`: that character
+      // starts the copy-command prefix, but may still be continued as a
+      // verse alias when the next character is not y/s/v.
+      if (parseState != ParseState.ReadingSemicolonAlias &&
+          parseState != ParseState.CopyingSomething)
         return null;
 
       // Safety check: never search using an empty prefix.
@@ -364,19 +366,58 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         validity = EntireCommandStatus.Incomplete;
         return validity;
       }
-      //book mode
+      // BOOK mode starts the application. Handle mode switches before
+      // appending the key to the book-alias buffer; otherwise the `;` that
+      // enters SEMICOLON mode leaks into the next alias/command (for example
+      // `;npan` becomes `;;npan` internally).
       if (state == State.B)
       {
         // Allow Backspace to edit an unfinished book alias.
         if (parseState == ParseState.ReadingBookAlias)
         {
           if (k == '\b')
-          {
             return BackspaceBookAlias(false);
-          }
-          else if (k == InputKeyTokens.CtrlBackspace)
-          {
+
+          if (k == InputKeyTokens.CtrlBackspace)
             return BackspaceBookAlias(true);
+        }
+
+        if (parseState == ParseState.Start)
+        {
+          if (k == 'j' || k == 'k')
+          {
+            commandBuffer = string.Empty;
+            return FeedMovement(k);
+          }
+
+          switch (k)
+          {
+            case 'c':
+              commandBuffer = string.Empty;
+              state = State.C;
+              justANormalStateChange = true;
+              validity = EntireCommandStatus.Valid;
+              return validity;
+
+            case 'v':
+              commandBuffer = string.Empty;
+              state = State.V;
+              justANormalStateChange = true;
+              validity = EntireCommandStatus.Valid;
+              return validity;
+
+            case ';':
+              commandBuffer = string.Empty;
+              state = State.S;
+              justANormalStateChange = true;
+              validity = EntireCommandStatus.Valid;
+              return validity;
+
+            case '/':
+              commandBuffer = string.Empty;
+              BeginSearchMode();
+              validity = EntireCommandStatus.Valid;
+              return validity;
           }
         }
 
@@ -385,7 +426,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         if (BCommands.TryGetValue(commandBuffer, out int position))
         {
           command = new Command { Mode = State.B, Quantity = position, Direction = Direct.Absolute };
-          commandBuffer = "";
+          commandBuffer = string.Empty;
           parseState = ParseState.Start;
           validity = EntireCommandStatus.Valid;
           return validity;
@@ -398,45 +439,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return validity;
         }
 
-        if (parseState == ParseState.Start)
-        {
-          //movement
-          if (k == 'j' || k == 'k')
-          {
-            return FeedMovement(k);
-          }
-
-          //mode switching in book state
-          else if (k == 'c')
-          {
-            state = State.C;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          }
-          else if (k == 'v')
-          {
-            state = State.V;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          }
-          else if (k == ';')
-          {
-            state = State.S;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          }
-          else if (k == '/')
-          {
-            BeginSearchMode();
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          }
-        }
         return NotValid();
-
       }
 
       //mode switching
@@ -445,26 +448,31 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         switch (k)
         {
           case 'b':
+            commandBuffer = string.Empty;
             state = State.B;
             justANormalStateChange = true;
             validity = EntireCommandStatus.Valid;
             return validity;
           case 'c':
+            commandBuffer = string.Empty;
             state = State.C;
             justANormalStateChange = true;
             validity = EntireCommandStatus.Valid;
             return validity;
           case 'v':
+            commandBuffer = string.Empty;
             state = State.V;
             justANormalStateChange = true;
             validity = EntireCommandStatus.Valid;
             return validity;
           case ';':
+            commandBuffer = string.Empty;
             state = State.S;
             justANormalStateChange = true;
             validity = EntireCommandStatus.Valid;
             return validity;
           case '/':
+            commandBuffer = string.Empty;
             BeginSearchMode();
             validity = EntireCommandStatus.Valid;
             return validity;
@@ -473,48 +481,86 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         }
       }
 
-      //semi colon mode
+      // SEMICOLON mode contains both single-key commands and four-letter
+      // verse aliases. The lowercase `y` prefix is deliberately reserved for
+      // the three two-key clipboard commands requested in this port. If the
+      // second character is not y/s/v, parsing falls back to the normal alias
+      // path, so the other y-prefixed aliases remain available.
       if (state == State.S)
       {
-        // Allow Backspace to edit an unfinished verse alias without
-        // treating the backspace character as part of the alias.
         if (parseState == ParseState.ReadingSemicolonAlias)
         {
           if (k == '\b')
-          {
             return BackspaceSemicolonAlias(false);
-          }
-          else if (k == InputKeyTokens.CtrlBackspace)
-          {
+
+          if (k == InputKeyTokens.CtrlBackspace)
             return BackspaceSemicolonAlias(true);
-          }
         }
 
-        commandBuffer += k;
-
-        //checks if it is calling mark functions
         if (parseState == ParseState.SettingMark)
         {
+          commandBuffer += k;
           command = new Command { Mode = state, Quantity = (int)k, Direction = Direct.Absolute };
           validity = EntireCommandStatus.Valid;
           return validity;
         }
-        else if (parseState == ParseState.CopyingSomething)
+
+        if (parseState == ParseState.CopyingSomething)
         {
+          if (k == '\b')
+            return BackspaceSemicolonAlias(false);
+
+          if (k == InputKeyTokens.CtrlBackspace)
+            return BackspaceSemicolonAlias(true);
+
           switch (k)
           {
-            case 't':
+            case 'y':
+              return CopyAll();
+            case 'f':
               return CopyTheTitle();
             case 'v':
               return CopyTheVerse();
-            case 'y':
-              return CopyAll();
-            default:
-              return NotValid();
           }
+
+          // Not a copy selector: continue this as a normal y-prefixed alias.
+          commandBuffer += k;
+          if (_aliasCatalog.TryResolve(commandBuffer, out int yAliasPosition))
+          {
+            command = new Command
+            {
+              Mode = State.S,
+              Quantity = yAliasPosition,
+              Direction = Direct.Absolute
+            };
+            commandBuffer = string.Empty;
+            parseState = ParseState.Start;
+            validity = EntireCommandStatus.Valid;
+            return validity;
+          }
+
+          if (_aliasCatalog.IsPrefix(commandBuffer))
+          {
+            parseState = ParseState.ReadingSemicolonAlias;
+            validity = EntireCommandStatus.Incomplete;
+            return validity;
+          }
+
+          return NotValid();
         }
 
-        //trying to get S-state aliases
+        // Reserve ;y as the first half of the lowercase clipboard commands.
+        // Alias suggestions are still surfaced for this one-character prefix.
+        if (parseState == ParseState.Start && k == 'y')
+        {
+          commandBuffer = "y";
+          parseState = ParseState.CopyingSomething;
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+        }
+
+        commandBuffer += k;
+
         if (_aliasCatalog.TryResolve(commandBuffer, out int position))
         {
           command = new Command
@@ -524,7 +570,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
             Direction = Direct.Absolute
           };
 
-          commandBuffer = "";
+          commandBuffer = string.Empty;
           parseState = ParseState.Start;
           validity = EntireCommandStatus.Valid;
           return validity;
@@ -537,7 +583,6 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return validity;
         }
 
-        //One letter, sub-state switching commands
         if (parseState == ParseState.Start)
         {
           switch (k)
@@ -556,10 +601,6 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
               return ToggleUI();
             case 'f':
               return HelpWasRequested();
-            case 'Y':
-              parseState = ParseState.CopyingSomething;
-              validity = EntireCommandStatus.Incomplete;
-              return validity;
             case '\t':
               return BackgroundChange(Direct.Up);
             case InputKeyTokens.ShiftTab:

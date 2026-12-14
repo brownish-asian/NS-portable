@@ -297,16 +297,8 @@ public class BibleDatabase
 
     public Verse? GetVerse(int bookId, int chapter, int verseNumber)
     {
-        try
-        {
-            bool cacheHit = _verseCache.ContainsKey(new VerseKey(bookId, chapter, verseNumber));
-            VerseData? data = GetVerseData(bookId, chapter, verseNumber);
-            return data == null ? null : new Verse(data);
-        }
-        catch (Exception ex)
-        {
-            throw;
-        }
+        VerseData? data = GetVerseData(bookId, chapter, verseNumber);
+        return data is null ? null : new Verse(data);
     }
 
     private VerseData? GetVerseData(int bookId, int chapter, int verseNumber)

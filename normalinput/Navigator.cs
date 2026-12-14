@@ -239,7 +239,7 @@ public class Navigator
 
         if (command.Quantity == 0)
         {
-            AbsoluteSearch(search);
+            AbsoluteSearch();
         }
     }
 
@@ -434,13 +434,19 @@ public class Navigator
     // SEARCH FUNCTIONALITY
     // =========================================================
 
-    private void AbsoluteSearch(string? search)
+    private void AbsoluteSearch()
     {
+        // Every absolute search must follow ParseSearch. Fail explicitly if
+        // that invariant is ever broken instead of passing a null request on.
+        SearchRequest request = userRequest
+            ?? throw new InvalidOperationException(
+                "A search request must be parsed before executing a search.");
+
         // Deselect any previously displayed results before replacing them.
         foreach (Verse oldVerse in locatedVerses)
             oldVerse.Selected = false;
 
-        locatedVerses = _database.Search(userRequest) ?? new List<Verse>();
+        locatedVerses = _database.Search(request);
         filteringListedVerses = locatedVerses;
         searchPortion = string.Empty;
         choiceVerseIndex = 0;
@@ -1219,7 +1225,7 @@ public class Navigator
         // displayed translation. Refresh that intersection after the toggle,
         // including when the query explicitly searches `lc` (current language).
         if (userRequest != null)
-            AbsoluteSearch(searchQuery);
+            AbsoluteSearch();
     }
 
 }

@@ -1,0 +1,306 @@
+<Window
+    x:Class="navigationshurely.Views.HelpWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="NavigationShurely — Help"
+    Width="1000"
+    Height="780"
+    MinWidth="680"
+    MinHeight="500"
+    WindowStartupLocation="CenterOwner"
+    Background="#10141B"
+    Foreground="#F1F5F9"
+    Focusable="True">
+    <Window.Styles>
+        <Style Selector="TextBlock.sectionTitle">
+            <Setter Property="Foreground" Value="#FFD54F" />
+            <Setter Property="FontSize" Value="23" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="0,22,0,7" />
+        </Style>
+        <Style Selector="TextBlock.subTitle">
+            <Setter Property="Foreground" Value="#E5E7EB" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,12,0,5" />
+        </Style>
+        <Style Selector="TextBlock.bodyText">
+            <Setter Property="Foreground" Value="#E5E7EB" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="22" />
+        </Style>
+        <Style Selector="TextBlock.mutedText">
+            <Setter Property="Foreground" Value="#AAB4C0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.codeText">
+            <Setter Property="Foreground" Value="#FFE082" />
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.tableHeader">
+            <Setter Property="Foreground" Value="#FFD54F" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.tableCell">
+            <Setter Property="Foreground" Value="#E5E7EB" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Border.codePanel">
+            <Setter Property="Background" Value="#1B222D" />
+            <Setter Property="BorderBrush" Value="#445064" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="13,10" />
+            <Setter Property="Margin" Value="0,3,0,8" />
+        </Style>
+        <Style Selector="Border.tablePanel">
+            <Setter Property="Background" Value="#171D27" />
+            <Setter Property="BorderBrush" Value="#344052" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Margin" Value="0,3,0,8" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+        <Border
+            Grid.Row="0"
+            Padding="28,19"
+            Background="#171D27"
+            BorderBrush="#344052"
+            BorderThickness="0,0,0,1">
+            <StackPanel Spacing="4">
+                <TextBlock
+                    FontSize="26"
+                    FontWeight="Bold"
+                    Foreground="#FFD54F"
+                    Text="NAVIGATIONSHURELY" />
+                <TextBlock
+                    FontSize="15"
+                    Foreground="#D1D5DB"
+                    Text="Keyboard reference and operating guide" />
+                <TextBlock
+                    Classes="mutedText"
+                    Text="This guide describes the commands currently implemented in the Avalonia project." />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer
+            x:Name="HelpScrollViewer"
+            Grid.Row="1"
+            Padding="30,12,30,35"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="8">
+                <TextBlock Classes="sectionTitle" Text="1. Getting started" />
+                <TextBlock Classes="bodyText" Text="NavigationShurely is controlled primarily through sequences of keyboard commands. The application starts in BOOK mode. A key's meaning depends on the current mode, and a command is usually entered without spaces unless a physical key such as [Space] or [Enter] is shown." />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text="3j       press 3, then j&#10;12[Space]  press 1, 2, then the physical Space key&#10;;npan    enter Semicolon mode, then type the four-letter verse alias" />
+                </Border>
+                <TextBlock Classes="bodyText" Text="Notation: N means a number; X means one mark-identifier character; book means an exact book alias; [Space], [Enter], [Tab], [Shift+Tab] and [Esc] mean press those physical keys." />
+
+                <TextBlock Classes="sectionTitle" Text="2. Modes and switching" />
+                <Border Classes="tablePanel">
+                    <Grid ColumnDefinitions="105,180,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="9">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Classes="tableHeader" Text="Key" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Classes="tableHeader" Text="Mode" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Classes="tableHeader" Text="Purpose" />
+                        <TextBlock Grid.Row="1" Classes="tableCell" Text="b" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="tableCell" Text="BOOK" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="tableCell" Text="Choose a book or move between books." />
+                        <TextBlock Grid.Row="2" Classes="tableCell" Text="c" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="tableCell" Text="CHAPTER" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Classes="tableCell" Text="Move between chapters or select a chapter number." />
+                        <TextBlock Grid.Row="3" Classes="tableCell" Text="v" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="tableCell" Text="VERSE" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Classes="tableCell" Text="Move between verses or select a verse number." />
+                        <TextBlock Grid.Row="4" Classes="tableCell" Text=";" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="tableCell" Text="SEMICOLON" />
+                        <TextBlock Grid.Row="4" Grid.Column="2" Classes="tableCell" Text="Use aliases, marks, history, clipboard, translation, backgrounds and Help." />
+                        <TextBlock Grid.Row="5" Classes="tableCell" Text="/" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Classes="tableCell" Text="SEARCH" />
+                        <TextBlock Grid.Row="5" Grid.Column="2" Classes="tableCell" Text="Enter Search; press / again to return to the previous navigation mode." />
+                    </Grid>
+                </Border>
+                <TextBlock Classes="bodyText" Text="At a command boundary, press b, c, v or ; to switch navigation modes. Press / to enter Search. BOOK mode is the initial mode, so type a book alias directly while in BOOK mode. From CHAPTER or VERSE mode, press b before entering a book alias." />
+
+                <TextBlock Classes="sectionTitle" Text="3. BOOK mode" />
+                <TextBlock Classes="bodyText" Text="Enter a book's exact alias. A book is selected immediately when its alias is complete; no Enter or Space is required. One-character aliases execute as soon as they are typed." />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text="ge   Genesis        x    Exodo&#10;le   Levitico       bi   Bilang&#10;de   Deuteronomio   su   Josue&#10;uk   Hukom          ru   Ruth&#10;is   I Samuel       ws   II Samuel&#10;ih   I Hari          wh   II Hari&#10;icr  I Cronica      wcr  II Cronica&#10;ez   Ezra           ne   Nehemias&#10;es   Esther         ob   Job&#10;aw   Awit           wi   Kawikaan&#10;ec   Eclesiastes    so   Awit ng mga Awit&#10;sa   Isaias         re   Jeremias&#10;y    Panaghoy        ek   Ezekiel&#10;da   Daniel         os   Oseas&#10;oe   Joel           am   Amos&#10;ba   Obadias        on   Jonas&#10;mi   Mikas          na   Nahum&#10;ha   Habacuc        ze   Zefanias&#10;ag   Hagai          za   Zacarias&#10;mal  Malakias       mat  Mateo&#10;mar  Marcos         lu   Lucas&#10;ua   Juan           gw   Gawa&#10;ro   Roma           ico  I Corinto&#10;wco  II Corinto     ga   Galacia&#10;ef   Efeso          fp   Filipos&#10;ls   Colosas        its  I Tesalonica&#10;wts  II Tesalonica  itm  I Timoteo&#10;wtm  II Timoteo     ti   Tito&#10;fm   Filemon        he   Hebreo&#10;sn   Santiago       p    I Pedro&#10;wp   II Pedro       iua  I Juan&#10;wua  II Juan        tua  III Juan&#10;ud   Judas          ap   Apocalipsis" />
+                </Border>
+                <TextBlock Classes="bodyText" Text="Use j to move to the next book and k to move to the previous book. Book movement wraps around the Bible's book sequence. The right-hand list can display matching book aliases while you type a valid prefix; click a suggestion to choose it." />
+
+                <TextBlock Classes="sectionTitle" Text="4. CHAPTER and VERSE modes" />
+                <TextBlock Classes="bodyText" Text="In either mode, j moves forward and k moves backward. Prefix either movement with a number to move more than one position. Chapter movement follows the ordered chapter sequence throughout the Bible; verse movement follows the continuous sequence of verses and can cross chapter and book boundaries." />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text="j       next chapter / verse&#10;k       previous chapter / verse&#10;3j      move forward 3&#10;2k      move backward 2&#10;12[Space] select chapter 12 (CHAPTER mode)&#10;5[Space]  select verse 5 (VERSE mode)&#10;.       reuse the most recently entered number as an absolute target" />
+                </Border>
+                <TextBlock Classes="subTitle" Text="Letter-to-digit keys" />
+                <TextBlock Classes="bodyText" Text="These lowercase letters build ordinary decimal numbers and can be mixed with digit keys:" />
+                <Border Classes="tablePanel">
+                    <Grid ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="15" RowSpacing="6">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Classes="tableHeader" Text="Key" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Classes="tableHeader" Text="Digit" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Classes="tableHeader" Text="Key" />
+                        <TextBlock Grid.Row="0" Grid.Column="3" Classes="tableHeader" Text="Digit" />
+                        <TextBlock Grid.Row="1" Classes="tableCell" Text="z" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="tableCell" Text="0" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="tableCell" Text="u" />
+                        <TextBlock Grid.Row="1" Grid.Column="3" Classes="tableCell" Text="1" />
+                        <TextBlock Grid.Row="2" Classes="tableCell" Text="d" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="tableCell" Text="2" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Classes="tableCell" Text="t" />
+                        <TextBlock Grid.Row="2" Grid.Column="3" Classes="tableCell" Text="3" />
+                        <TextBlock Grid.Row="3" Classes="tableCell" Text="a" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="tableCell" Text="4" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Classes="tableCell" Text="i" />
+                        <TextBlock Grid.Row="3" Grid.Column="3" Classes="tableCell" Text="5" />
+                        <TextBlock Grid.Row="4" Classes="tableCell" Text="s / e" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="tableCell" Text="6 / 7" />
+                        <TextBlock Grid.Row="4" Grid.Column="2" Classes="tableCell" Text="o / n" />
+                        <TextBlock Grid.Row="4" Grid.Column="3" Classes="tableCell" Text="8 / 9" />
+                    </Grid>
+                </Border>
+                <TextBlock Classes="subTitle" Text="Fast absolute-number keys" />
+                <TextBlock Classes="bodyText" Text="At the start of a CHAPTER or VERSE command, these single keys jump directly to a number without requiring Space: h=10, l=11, w=12, y=13, p=14, m=15 and q=20. Uppercase U, D, T, A, I, S, E, O and N jump to 111, 22, 33, 44, 55, 66, 77, 88 and 99 respectively." />
+
+                <TextBlock Classes="sectionTitle" Text="5. SEMICOLON mode" />
+                <TextBlock Classes="bodyText" Text="Press ; to enter SEMICOLON mode, then type the suffix immediately. Do not insert a Space after the semicolon. Commands shown below include the semicolon for clarity." />
+                <Border Classes="tablePanel">
+                    <Grid ColumnDefinitions="145,210,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                        <TextBlock Grid.Row="0" Classes="tableHeader" Text="Command" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Classes="tableHeader" Text="Action" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Classes="tableHeader" Text="Details" />
+                        <TextBlock Grid.Row="1" Classes="codeText" Text=";x" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="tableCell" Text="Change translation" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="tableCell" Text="Toggle between the built-in Tagalog and English translations." />
+                        <TextBlock Grid.Row="2" Classes="codeText" Text=";e" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="tableCell" Text="Toggle auxiliary UI" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Classes="tableCell" Text="Hide or restore the hints, lists and search overlays; keyboard navigation continues." />
+                        <TextBlock Grid.Row="3" Classes="codeText" Text=";f" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="tableCell" Text="Open Help" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Classes="tableCell" Text="Open this guide." />
+                        <TextBlock Grid.Row="4" Classes="codeText" Text=";r" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="tableCell" Text="Forward history" />
+                        <TextBlock Grid.Row="4" Grid.Column="2" Classes="tableCell" Text="Move to a later visited verse when available." />
+                        <TextBlock Grid.Row="5" Classes="codeText" Text=";z" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Classes="tableCell" Text="Back history" />
+                        <TextBlock Grid.Row="5" Grid.Column="2" Classes="tableCell" Text="Return to a previously visited verse." />
+                        <TextBlock Grid.Row="6" Classes="codeText" Text=";[Tab]" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Classes="tableCell" Text="Next background" />
+                        <TextBlock Grid.Row="6" Grid.Column="2" Classes="tableCell" Text="Cycle forward through the six bundled backgrounds." />
+                        <TextBlock Grid.Row="7" Classes="codeText" Text=";[Shift+Tab]" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Classes="tableCell" Text="Previous background" />
+                        <TextBlock Grid.Row="7" Grid.Column="2" Classes="tableCell" Text="Cycle backward through the bundled backgrounds." />
+                        <TextBlock Grid.Row="8" Classes="codeText" Text=";yy" />
+                        <TextBlock Grid.Row="8" Grid.Column="1" Classes="tableCell" Text="Copy title + verse" />
+                        <TextBlock Grid.Row="8" Grid.Column="2" Classes="tableCell" Text="Copy the current reference, a newline, and the verse content." />
+                        <TextBlock Grid.Row="9" Classes="codeText" Text=";ys" />
+                        <TextBlock Grid.Row="9" Grid.Column="1" Classes="tableCell" Text="Copy title" />
+                        <TextBlock Grid.Row="9" Grid.Column="2" Classes="tableCell" Text="Copy only the current verse reference." />
+                        <TextBlock Grid.Row="10" Classes="codeText" Text=";yv" />
+                        <TextBlock Grid.Row="10" Grid.Column="1" Classes="tableCell" Text="Copy verse" />
+                        <TextBlock Grid.Row="10" Grid.Column="2" Classes="tableCell" Text="Copy only the verse text." />
+                        <TextBlock Grid.Row="11" Classes="codeText" Text=";qX" />
+                        <TextBlock Grid.Row="11" Grid.Column="1" Classes="tableCell" Text="Set a mark" />
+                        <TextBlock Grid.Row="11" Grid.Column="2" Classes="tableCell" Text="Save the current location under the one-character identifier X." />
+                        <TextBlock Grid.Row="12" Classes="codeText" Text="'X" />
+                        <TextBlock Grid.Row="12" Grid.Column="1" Classes="tableCell" Text="Return to a mark" />
+                        <TextBlock Grid.Row="12" Grid.Column="2" Classes="tableCell" Text="Navigate to the saved location for X." />
+                    </Grid>
+                </Border>
+                <TextBlock Classes="subTitle" Text="Verse aliases" />
+                <TextBlock Classes="bodyText" Text="The current catalogue contains 3,694 exact lowercase four-letter aliases. Type ; followed by an alias to navigate immediately. A valid one-, two- or three-letter prefix displays matching suggestions in the right-hand list; continue typing or click a suggestion. Backspace removes the last prefix character, and Ctrl+Backspace clears the unfinished prefix." />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text=";npan  → Genesis 1:1 (example)&#10;;n...  → matching suggestions appear as you type&#10;;q a   → save the current verse as mark a&#10;'a     → return to mark a" />
+                </Border>
+                <TextBlock Classes="mutedText" Text="The ;y prefix begins the clipboard command family. For the one catalogue alias that shares the ;ys prefix, choose it from the suggestions displayed after ;y rather than typing the colliding second character." />
+                <TextBlock Classes="mutedText" Text="The ;0 layout-switch command is reserved for a future Avalonia layout implementation and currently has no visible layout action." />
+
+                <TextBlock Classes="sectionTitle" Text="6. SEARCH mode" />
+                <TextBlock Classes="bodyText" Text="Press / from a navigation mode to enter Search. Search has QUERY, FILTER and CHOICE states. Type the words to search in QUERY and press Enter to submit. Tab moves forward through the available states; Shift+Tab moves backward. Press / again to leave Search and return to the navigation mode from which it was opened." />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text="QUERY  → type words, then [Enter]&#10;FILTER → edit criteria, then [Enter] to refresh&#10;CHOICE → j/k to move, [Enter] to open the selected verse&#10;Tab / Shift+Tab → move between Search states" />
+                </Border>
+                <TextBlock Classes="subTitle" Text="Search filters" />
+                <Border Classes="tablePanel">
+                    <Grid ColumnDefinitions="125,230,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                        <TextBlock Grid.Row="0" Classes="tableHeader" Text="Prefix" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Classes="tableHeader" Text="Input" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Classes="tableHeader" Text="Effect" />
+                        <TextBlock Grid.Row="1" Classes="codeText" Text="b" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="tableCell" Text="book alias / [Space]" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="tableCell" Text="Restrict to a book / clear the book filter." />
+                        <TextBlock Grid.Row="2" Classes="codeText" Text="c" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="tableCell" Text="N[Space], Nj or Nk" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Classes="tableCell" Text="Set an absolute chapter / offset from the current chapter / clear with c[Space]." />
+                        <TextBlock Grid.Row="3" Classes="codeText" Text="v" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="tableCell" Text="N[Space], Nj or Nk" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Classes="tableCell" Text="Set an absolute verse / offset from the current verse / clear with v[Space]." />
+                        <TextBlock Grid.Row="4" Classes="codeText" Text="t / l" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="tableCell" Text="to / tn; lt / le / lc" />
+                        <TextBlock Grid.Row="4" Grid.Column="2" Classes="tableCell" Text="Old/New Testament; Tagalog/English/current translation." />
+                        <TextBlock Grid.Row="5" Classes="codeText" Text="o" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Classes="tableCell" Text="oa / os" />
+                        <TextBlock Grid.Row="5" Grid.Column="2" Classes="tableCell" Text="Match words in any order / strict order." />
+                        <TextBlock Grid.Row="6" Classes="codeText" Text="m" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Classes="tableCell" Text="mt / mf" />
+                        <TextBlock Grid.Row="6" Grid.Column="2" Classes="tableCell" Text="Match case / ignore case." />
+                    </Grid>
+                </Border>
+                <TextBlock Classes="bodyText" Text="The initial search settings are Tagalog text, strict word order and case-insensitive matching. The language filter controls which translation is searched; it does not change the translation displayed in the verse panel. Click a filter chip in the bottom list to remove that filter." />
+                <TextBlock Classes="subTitle" Text="CHOICE navigation" />
+                <Border Classes="codePanel">
+                    <TextBlock Classes="codeText" Text="j / k        move down / up one result&#10;Nj / Nk      move down / up N results&#10;Ctrl+D/U     move down / up 20 results&#10;Ctrl+F/B     move down / up 40 results&#10;gg           select the first result&#10;G            select the last result&#10;[Enter]      navigate to the selected verse&#10;i            enter absolute-path filtering, retaining its text&#10;c            enter absolute-path filtering and clear its text&#10;[Esc]        leave absolute-path filtering" />
+                </Border>
+                <TextBlock Classes="bodyText" Text="Absolute-path filtering narrows the current search results by matching text in each verse reference's string representation. Backspace deletes one character; Ctrl+Backspace deletes the previous word." />
+
+                <TextBlock Classes="sectionTitle" Text="7. Keyboard reference and feedback" />
+                <Border Classes="tablePanel">
+                    <Grid ColumnDefinitions="175,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                        <TextBlock Grid.Row="0" Classes="tableHeader" Text="Key" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Classes="tableHeader" Text="Current use" />
+                        <TextBlock Grid.Row="1" Classes="codeText" Text="[Space]" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="tableCell" Text="Complete absolute chapter/verse input; clear selected Search filters." />
+                        <TextBlock Grid.Row="2" Classes="codeText" Text="[Enter]" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="tableCell" Text="Submit Search or select the highlighted Search result." />
+                        <TextBlock Grid.Row="3" Classes="codeText" Text="[Tab] / [Shift+Tab]" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="tableCell" Text="Cycle Search states; in SEMICOLON mode, change the background." />
+                        <TextBlock Grid.Row="4" Classes="codeText" Text="[Backspace]" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="tableCell" Text="Edit Search text or an unfinished book/verse alias." />
+                        <TextBlock Grid.Row="5" Classes="codeText" Text="Ctrl+Backspace" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Classes="tableCell" Text="Delete the previous word in Search, or clear an unfinished alias prefix." />
+                        <TextBlock Grid.Row="6" Classes="codeText" Text="[Esc]" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Classes="tableCell" Text="Leave absolute-path filtering in CHOICE mode." />
+                        <TextBlock Grid.Row="7" Classes="codeText" Text="Ctrl+Q" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Classes="tableCell" Text="Close the application." />
+                    </Grid>
+                </Border>
+                <TextBlock Classes="bodyText" Text="The command buffer uses colour to show parser status: aqua means more input is required, red means the input was rejected, and light green means the command was accepted. An accepted command can still have no destination, for example when returning to a mark that has not been saved." />
+                <TextBlock Classes="mutedText" Text="Navigation history and marks are held for the current application session in this Avalonia version; the WPF version's settings persistence has not been ported here." />
+
+                <Border
+                    Margin="0,18,0,0"
+                    Padding="15"
+                    Background="#171D27"
+                    BorderBrush="#344052"
+                    BorderThickness="1"
+                    CornerRadius="6">
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        Classes="mutedText"
+                        Text="Press F, X or Esc to close this Help window. Use j/k or the arrow keys to scroll." />
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>
