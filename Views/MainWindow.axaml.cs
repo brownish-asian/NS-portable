@@ -33,6 +33,17 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void GuidedModeBox_PointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm &&
+            vm.IsGuidedLayout &&
+            sender is Control control)
+        {
+            vm.SelectGuidedMode(control.Tag?.ToString());
+            e.Handled = true;
+        }
+    }
+
     private void OnSearchSelectionChanged(Verse? verse)
     {
         if (verse is null)

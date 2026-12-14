@@ -1259,7 +1259,8 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       commandString = "";
       if (justANormalStateChange && state != State.Query && state != State.Choice)
       {
-        justANormalStateChange = false;
+        // Match the WPF parser: leave this flag for CommandColor / the
+        // Guided visual-state calculation to consume after the text update.
         return "";
       }
       return result;
@@ -1759,7 +1760,11 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return CommandVisualState.Invalid;
 
         case EntireCommandStatus.Valid:
-          return CommandVisualState.Valid;
+          bool wasNormalChange = justANormalStateChange;
+          justANormalStateChange = false;
+          return wasNormalChange && !classic
+            ? CommandVisualState.ValidSubtle
+            : CommandVisualState.Valid;
 
         default:
           return CommandVisualState.Default;

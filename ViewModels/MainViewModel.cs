@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Linq;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -24,12 +25,23 @@ public partial class MainViewModel : ViewModelBase
     private static readonly Typeface VerseTypeface =
         new("Arial", FontStyle.Normal, FontWeight.Bold);
 
-    // Match the WPF Classic search highlights: Query -> command buffer,
-    // Filter -> filter strip, Choice -> result list.
-    private static readonly IBrush NormalBufferBorderBrush = Brushes.Transparent;
+    // The WPF reference uses independent palettes for the Classic search
+    // highlights and the Guided HUD. Keep those roles separate here too.
+    private static readonly IBrush NormalBufferBorderBrush = new SolidColorBrush(Color.Parse("#20FFFFFF"));
     private static readonly IBrush NormalRightListBorderBrush = Brushes.Transparent;
     private static readonly IBrush NormalBottomListBorderBrush = Brushes.Transparent;
-    private static readonly IBrush SearchAccentBrush = Brushes.Yellow;
+    private static readonly IBrush ClassicBufferAccentBrush = new SolidColorBrush(Color.Parse("#FFE5B94F"));
+    private static readonly IBrush SearchListAccentBrush = new SolidColorBrush(Color.Parse("#FFEEFF36"));
+
+    private static readonly IBrush HudBackground = new SolidColorBrush(Color.Parse("#55071320"));
+    private static readonly IBrush HudBorder = new SolidColorBrush(Color.Parse("#FF68788C"));
+    private static readonly IBrush HudAccent = new SolidColorBrush(Color.Parse("#FFE5B94F"));
+    private static readonly IBrush HudForeground = Brushes.Black;
+    private static readonly IBrush HudNormalReferenceBorder = HudBorder;
+    private static readonly IBrush HudSearchBackground = new SolidColorBrush(Color.Parse("#D915202B"));
+    private static readonly IBrush HudSearchForeground = new SolidColorBrush(Color.Parse("#FFF3F6FA"));
+    private static readonly IBrush HudSearchBorder = new SolidColorBrush(Color.Parse("#806C8798"));
+    private static readonly IBrush HudSearchAccent = new SolidColorBrush(Color.Parse("#FF83AEB5"));
 
     private static readonly string[] BackgroundAssetNames =
     [
@@ -73,8 +85,23 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     private string _bufferText = "";
 
+    // WPF's first-run preference is Guided. ;0 flips this flag through the
+    // Navigator's InterfaceChange event, while the parser uses it to choose
+    // the Classic vs Guided valid-command colour.
     [ObservableProperty]
-    private bool _isClassicTheme = true;
+    [NotifyPropertyChangedFor(nameof(IsGuidedLayout))]
+    [NotifyPropertyChangedFor(nameof(GuidedHudIsVisible))]
+    [NotifyPropertyChangedFor(nameof(ClassicUiIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
+    private bool _isClassicLayout = false;
+
+    public bool IsGuidedLayout => !IsClassicLayout;
+    public bool GuidedHudIsVisible => IsGuidedLayout && GlobalUiVisible;
+    public bool ClassicUiIsVisible => IsClassicLayout && GlobalUiVisible;
+    public bool GuidedSearchPanelIsVisible => IsGuidedLayout && GlobalUiVisible && SearchUiRequestedVisible;
+    public bool HintBoxTwoIsVisible => ClassicUiIsVisible && !SearchUiRequestedVisible;
+    public bool SemicolonCommandIsVisible => GuidedHudIsVisible && _linguist.getState() == State.S;
 
     [ObservableProperty]
     private double _verseSize = 90;
@@ -112,6 +139,81 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     private IBrush _bottomListBorderBrush = NormalBottomListBorderBrush;
 
+    // Guided HUD palette and parser-driven fills. These mirror the WPF
+    // profile's factory colours; the geometry itself is intentionally fixed
+    // in AXAML for this cross-platform rebuild stage.
+    [ObservableProperty]
+    private IBrush _guidedHudBackgroundBrush = HudBackground;
+
+    [ObservableProperty]
+    private IBrush _guidedHudBorderBrush = HudBorder;
+
+    [ObservableProperty]
+    private IBrush _guidedHudAccentBrush = HudAccent;
+
+    [ObservableProperty]
+    private IBrush _guidedHudForegroundBrush = HudForeground;
+
+    [ObservableProperty]
+    private IBrush _guidedCommandBackgroundBrush = new SolidColorBrush(Color.Parse("#FFC5CED8"));
+
+    [ObservableProperty]
+    private IBrush _bookModeBackgroundBrush = HudBackground;
+
+    [ObservableProperty]
+    private IBrush _chapterModeBackgroundBrush = HudBackground;
+
+    [ObservableProperty]
+    private IBrush _verseModeBackgroundBrush = HudBackground;
+
+    [ObservableProperty]
+    private IBrush _semicolonCommandBackgroundBrush = HudBackground;
+
+    [ObservableProperty]
+    private IBrush _bookReferenceBorderBrush = HudNormalReferenceBorder;
+
+    [ObservableProperty]
+    private IBrush _chapterReferenceBorderBrush = HudNormalReferenceBorder;
+
+    [ObservableProperty]
+    private IBrush _verseReferenceBorderBrush = HudNormalReferenceBorder;
+
+    [ObservableProperty]
+    private IBrush _guidedSearchBackgroundBrush = HudSearchBackground;
+
+    [ObservableProperty]
+    private IBrush _guidedSearchForegroundBrush = HudSearchForeground;
+
+    [ObservableProperty]
+    private IBrush _guidedSearchBorderBrush = HudSearchBorder;
+
+    [ObservableProperty]
+    private IBrush _guidedSearchAccentBrush = HudSearchAccent;
+
+    [ObservableProperty]
+    private string _bookModeText = string.Empty;
+
+    [ObservableProperty]
+    private string _chapterModeText = string.Empty;
+
+    [ObservableProperty]
+    private string _verseModeText = string.Empty;
+
+    [ObservableProperty]
+    private string _semicolonCommandText = string.Empty;
+
+    [ObservableProperty]
+    private string _guidedBookText = string.Empty;
+
+    [ObservableProperty]
+    private string _guidedChapterText = string.Empty;
+
+    [ObservableProperty]
+    private string _guidedVerseText = string.Empty;
+
+    [ObservableProperty]
+    private string _guidedSearchText = string.Empty;
+
     [ObservableProperty]
     private string _searchSummaryText = string.Empty;
 
@@ -127,8 +229,18 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     private string _hintTextTwo = "[space];e to toggle UI";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GuidedHudIsVisible))]
+    [NotifyPropertyChangedFor(nameof(ClassicUiIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _globalUiVisible = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _searchUiRequestedVisible;
+
     private bool _enterVisible;
     private State? _lastRenderedListState;
     private bool _lastRenderedRightListVisible;
@@ -171,6 +283,7 @@ public partial class MainViewModel : ViewModelBase
         _navigator.CopyBothTitleAndText += () => CopyTextRequested?.Invoke(
             $"{_navigator.CurrentVerse}{Environment.NewLine}{_navigator.CurrentVerse.Text}");
         _navigator.ChangeBackgroundPlease += OnChangeBackgroundPlease;
+        _navigator.InterfaceChange += ToggleInterfaceLayout;
 
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
         _linguist.PressEnterVisibilityChanged += OnPressEnterVisibilityChanged;
@@ -195,15 +308,18 @@ public partial class MainViewModel : ViewModelBase
     {
         EntireCommandStatus status = _linguist.Feed(input);
 
-        BufferState = _linguist.GetCommandVisualState(IsClassicTheme);
+        bool commandWasProcessedByNavigator = false;
         if (status == EntireCommandStatus.Valid)
         {
             Command? command = _linguist.TakeCommand();
             if (command != null)
+            {
                 _navigator.ProcessCommand(command);
+                commandWasProcessedByNavigator = true;
+            }
         }
 
-        InterfaceUpdate();
+        InterfaceUpdate(commandWasProcessedByNavigator);
     }
 
     public void Introduction()
@@ -211,7 +327,7 @@ public partial class MainViewModel : ViewModelBase
       InterfaceUpdate();
     }
 
-    private void InterfaceUpdate()
+    private void InterfaceUpdate(bool commandWasProcessedByNavigator = false)
     {
         Verse currentVerse = _navigator.CurrentVerse;
         TitleText = currentVerse.ToString();
@@ -219,8 +335,28 @@ public partial class MainViewModel : ViewModelBase
         TranslationText = _database.TranslationName().ToUpper();
         ModeText = _linguist.ModeString();
         BufferText = _linguist.CurrentCommandInfo();
-        BufferState = _linguist.GetCommandVisualState(IsClassicTheme);
 
+        State currentState = _linguist.getState();
+        if (commandWasProcessedByNavigator)
+        {
+            BufferState = _navigator.GetCommandVisualState();
+        }
+        else if (IsClassicLayout || currentState is State.B or State.C or State.V or State.S)
+        {
+            // In Guided mode a bare mode switch uses the WPF translucent
+            // ValidSubtle fill. CurrentCommandInfo deliberately runs first so
+            // GetCommandVisualState is the single consumer of that parser flag.
+            BufferState = _linguist.GetCommandVisualState(IsClassicLayout);
+        }
+        else
+        {
+            // Guided Search has its own panel/border highlighting. Do not
+            // consume the normal-state-change flag while rendering that panel.
+            BufferState = CommandVisualState.Default;
+        }
+
+        GuidedCommandBackgroundBrush = GetCommandBackground(BufferState);
+        UpdateGuidedInterface(BufferText, currentState);
         AdjustVerseFontSize();
         _manager.UpdateList();
         UpdateSearchVisualState();
@@ -236,13 +372,15 @@ public partial class MainViewModel : ViewModelBase
         RightListIsVisible = _manager.Visibility;
         BottomList = _manager.BottomItems;
         BottomListIsVisible = _manager.BottomVisibility;
+        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
+        UpdateGuidedSearchDisplay(BufferText, currentState);
         UpdateSearchVisualState();
 
         // Choice results are inserted only after the user tabs into that view.
         // Scroll once when the panel first appears (or is made visible again),
         // while individual j/k/G movements are handled by Navigator's event.
         bool choicePanelJustBecameVisible =
-            _searchUiRequestedVisible &&
+            SearchUiRequestedVisible &&
             currentState == State.Choice &&
             _linguist.SearchResultsAvailable &&
             RightListIsVisible &&
@@ -257,14 +395,15 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
-        _globalUiVisible = visible;
+        GlobalUiVisible = visible;
         UpdateSearchHintsAndPromptVisibility();
         UpdateSearchVisualState();
     }
 
     private void OnSearchUiVisibilityChanged(bool visible)
     {
-        _searchUiRequestedVisible = visible;
+        SearchUiRequestedVisible = visible;
+        OnPropertyChanged(nameof(HintBoxTwoIsVisible));
 
         // A new search session must not show the previous session's count.
         if (visible)
@@ -317,13 +456,18 @@ public partial class MainViewModel : ViewModelBase
         // This mirrors the WPF visibility expression:
         // Global UI && Search UI requested && parser says the draft can submit.
         RefreshSearchBoxIsVisible =
-            _globalUiVisible && _searchUiRequestedVisible && _enterVisible;
+            GlobalUiVisible && SearchUiRequestedVisible && _enterVisible;
         SearchSummaryIsVisible =
-            _globalUiVisible && _searchUiRequestedVisible &&
+            GlobalUiVisible && SearchUiRequestedVisible &&
             !string.IsNullOrWhiteSpace(SearchSummaryText);
-        HintsAreVisible = _globalUiVisible;
+        HintsAreVisible = GlobalUiVisible;
+        OnPropertyChanged(nameof(GuidedHudIsVisible));
+        OnPropertyChanged(nameof(ClassicUiIsVisible));
+        OnPropertyChanged(nameof(GuidedSearchPanelIsVisible));
+        OnPropertyChanged(nameof(HintBoxTwoIsVisible));
+        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
 
-        if (_searchUiRequestedVisible)
+        if (SearchUiRequestedVisible)
         {
             HintTextOne = "Press '/' again to exit Search Mode";
             HintTextTwo = string.Empty;
@@ -331,7 +475,7 @@ public partial class MainViewModel : ViewModelBase
         else
         {
             HintTextOne = "[space];f for help";
-            HintTextTwo = "[space];e to toggle UI";
+            HintTextTwo = IsClassicLayout ? "[space];e to toggle UI" : string.Empty;
         }
     }
 
@@ -348,9 +492,10 @@ public partial class MainViewModel : ViewModelBase
             1 => $"\"{query}\" : 1 result found",
             _ => $"\"{query}\" : {results.Count} results found"
         };
-        SearchSummaryIsVisible = _globalUiVisible && _searchUiRequestedVisible;
+        SearchSummaryIsVisible = GlobalUiVisible && SearchUiRequestedVisible;
 
         _manager.UpdateList();
+        UpdateGuidedSearchDisplay(BufferText, _linguist.getState());
         UpdateSearchVisualState();
     }
 
@@ -371,32 +516,213 @@ public partial class MainViewModel : ViewModelBase
         BufferBoxBorderBrush = NormalBufferBorderBrush;
         RightListBorderBrush = NormalRightListBorderBrush;
         BottomListBorderBrush = NormalBottomListBorderBrush;
+        GuidedSearchBorderBrush = HudSearchBorder;
 
-        if (!_globalUiVisible || !_searchUiRequestedVisible)
+        if (!GlobalUiVisible || !SearchUiRequestedVisible)
             return;
 
         State state = _linguist.getState();
         switch (state)
         {
             case State.Query:
-                // Requested accent: a yellow outline around the query box.
-                BufferBoxBorderBrush = SearchAccentBrush;
+                if (IsClassicLayout)
+                {
+                    // WPF Classic identifies the command buffer with the
+                    // BufferBox accent; Guided identifies its Search panel.
+                    BufferBoxBorderBrush = ClassicBufferAccentBrush;
+                }
+                else
+                {
+                    GuidedSearchBorderBrush = HudSearchAccent;
+                }
                 break;
 
             case State.Filter:
                 if (BottomListIsVisible && BottomList.Count > 0)
-                    BottomListBorderBrush = SearchAccentBrush;
+                    BottomListBorderBrush = SearchListAccentBrush;
+                else if (!IsClassicLayout)
+                    GuidedSearchBorderBrush = HudSearchAccent;
                 break;
 
             case State.Choice:
                 if (_linguist.SearchResultsAvailable &&
                     RightListIsVisible && RightList.Count > 0)
                 {
-                    RightListBorderBrush = SearchAccentBrush;
+                    RightListBorderBrush = SearchListAccentBrush;
+                }
+                else if (!IsClassicLayout)
+                {
+                    GuidedSearchBorderBrush = HudSearchAccent;
                 }
                 break;
         }
     }
+
+    private static IBrush GetCommandBackground(CommandVisualState state) => state switch
+    {
+        CommandVisualState.Incomplete => new SolidColorBrush(Color.Parse("#FF55C8D0")),
+        CommandVisualState.Invalid => new SolidColorBrush(Color.Parse("#FFFF6B78")),
+        CommandVisualState.Valid => new SolidColorBrush(Color.Parse("#FF8ED6A5")),
+        CommandVisualState.ValidSubtle => new SolidColorBrush(Color.Parse("#55071320")),
+        _ => new SolidColorBrush(Color.Parse("#FFC5CED8"))
+    };
+
+    private void UpdateGuidedInterface(string commandInfo, State currentState)
+    {
+        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
+        if (!IsGuidedLayout)
+            return;
+
+        UpdateGuidedVersePosition();
+        BookModeText = currentState == State.B ? commandInfo : string.Empty;
+        ChapterModeText = currentState == State.C ? commandInfo : string.Empty;
+        VerseModeText = currentState == State.V ? commandInfo : string.Empty;
+        SemicolonCommandText = currentState == State.S ? commandInfo : string.Empty;
+
+        bool inSearch = currentState is State.Query or State.Filter or State.Choice;
+        if (inSearch)
+        {
+            BookModeBackgroundBrush = HudBackground;
+            ChapterModeBackgroundBrush = HudBackground;
+            VerseModeBackgroundBrush = HudBackground;
+            SemicolonCommandBackgroundBrush = HudBackground;
+            BookReferenceBorderBrush = HudNormalReferenceBorder;
+            ChapterReferenceBorderBrush = HudNormalReferenceBorder;
+            VerseReferenceBorderBrush = HudNormalReferenceBorder;
+            UpdateGuidedSearchDisplay(commandInfo, currentState);
+            return;
+        }
+
+        BookModeBackgroundBrush = currentState == State.B ? GuidedCommandBackgroundBrush : HudBackground;
+        ChapterModeBackgroundBrush = currentState == State.C ? GuidedCommandBackgroundBrush : HudBackground;
+        VerseModeBackgroundBrush = currentState == State.V ? GuidedCommandBackgroundBrush : HudBackground;
+        SemicolonCommandBackgroundBrush = currentState == State.S ? GuidedCommandBackgroundBrush : HudBackground;
+
+        BookReferenceBorderBrush = currentState == State.B ? HudAccent : HudNormalReferenceBorder;
+        ChapterReferenceBorderBrush = currentState == State.C ? HudAccent : HudNormalReferenceBorder;
+        VerseReferenceBorderBrush = currentState == State.V ? HudAccent : HudNormalReferenceBorder;
+        GuidedSearchText = string.Empty;
+    }
+
+    private void UpdateGuidedSearchDisplay(string commandInfo, State currentState)
+    {
+        if (currentState is not (State.Query or State.Filter or State.Choice))
+            return;
+
+        string display = commandInfo;
+        if (string.IsNullOrWhiteSpace(display))
+        {
+            display = _linguist.SearchResultsAvailable
+                ? $"{_linguist.ModeString()}  ·  {RightList.Count:N0} results ready"
+                : _linguist.ModeString();
+        }
+
+        GuidedSearchText = display;
+    }
+
+    private void UpdateGuidedVersePosition()
+    {
+        if (!IsGuidedLayout)
+            return;
+
+        Verse currentVerse = _navigator.CurrentVerse;
+        int translationNumber = _database.TranslationNumber();
+        string[] bookCodes = GetGuidedBookCodes(translationNumber);
+
+        if (currentVerse.BookId <= 0 || currentVerse.BookId > bookCodes.Length)
+            return;
+
+        GuidedBookText = bookCodes[currentVerse.BookId - 1];
+        GuidedChapterText = currentVerse.Chapter.ToString(CultureInfo.InvariantCulture);
+        GuidedVerseText = currentVerse.VerseNumber.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private readonly Dictionary<int, string[]> _guidedBookCodes = new();
+
+    private string[] GetGuidedBookCodes(int translationNumber)
+    {
+        if (_guidedBookCodes.TryGetValue(translationNumber, out string[]? cachedCodes))
+            return cachedCodes;
+
+        string[] titles = Enumerable.Range(1, 66)
+            .Select(id => Verse.GetBookTitle(id, translationNumber))
+            .ToArray();
+
+        string[] names = titles
+            .Select(title => new string(title.Where(char.IsLetterOrDigit).ToArray()))
+            .ToArray();
+
+        // When one full title prefixes another (e.g. AWIT), use initials for
+        // the longer title before finding a unique compact code length.
+        for (int i = 0; i < names.Length; i++)
+        {
+            bool startsWithAnotherTitle = false;
+            for (int j = 0; j < names.Length; j++)
+            {
+                if (i != j && names[i].Length > names[j].Length &&
+                    names[i].StartsWith(names[j], StringComparison.Ordinal))
+                {
+                    startsWithAnotherTitle = true;
+                    break;
+                }
+            }
+
+            if (startsWithAnotherTitle)
+            {
+                names[i] = string.Concat(titles[i]
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(word => word[0]));
+            }
+        }
+
+        int codeLength = 1;
+        for (; codeLength <= 5; codeLength++)
+        {
+            string[] candidates = names
+                .Select(name => name[..Math.Min(codeLength, name.Length)])
+                .ToArray();
+            if (candidates.Distinct(StringComparer.Ordinal).Count() == 66)
+                break;
+        }
+
+        if (codeLength > 5)
+            throw new InvalidOperationException("Could not uniquely identify every book.");
+
+        string[] result = names
+            .Select(name => name[..Math.Min(codeLength, name.Length)])
+            .ToArray();
+        _guidedBookCodes[translationNumber] = result;
+        return result;
+    }
+
+    private void ToggleInterfaceLayout()
+    {
+        IsClassicLayout = !IsClassicLayout;
+        UpdateSearchHintsAndPromptVisibility();
+    }
+
+    public void SelectGuidedMode(string? modeTag)
+    {
+        State? target = modeTag switch
+        {
+            "B" => State.B,
+            "C" => State.C,
+            "V" => State.V,
+            "S" => State.S,
+            _ => null
+        };
+
+        if (target is null)
+            return;
+
+        // Re-selecting S must not erase a partially typed semicolon command.
+        if (target.Value != State.S || _linguist.getState() != State.S)
+        {
+            _linguist.SelectNavigationMode(target.Value);
+            InterfaceUpdate();
+        }
+    }
+
 
     public void HandleRightListItemClick(object? item)
     {
@@ -415,7 +741,7 @@ public partial class MainViewModel : ViewModelBase
                     Quantity = clickedBook.BookId,
                     Direction = Direct.Absolute
                 });
-                InterfaceUpdate();
+                InterfaceUpdate(commandWasProcessedByNavigator: true);
                 break;
 
             case QuantifierEntry clickedQuantifier:
@@ -425,7 +751,11 @@ public partial class MainViewModel : ViewModelBase
                 {
                     Command? command = _linguist.TakeCommand();
                     if (command is not null)
+                    {
                         _navigator.ProcessCommand(command);
+                        InterfaceUpdate(commandWasProcessedByNavigator: true);
+                        break;
+                    }
                 }
 
                 InterfaceUpdate();

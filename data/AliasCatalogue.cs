@@ -3168,7 +3168,7 @@ namespace navigationshurely.data
             ["aabs"] = 44007007,
             ["hsla"] = 44007018,
             ["irag"] = 44007019,
-            ["imba"] = 44007028,
+            ["imba"] = 19092001,
             ["tnka"] = 44007034,
             ["amni"] = 44007035,
             ["psnt"] = 44007036,

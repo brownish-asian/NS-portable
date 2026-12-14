@@ -1179,6 +1179,14 @@ public class Navigator
         };
     }
 
+    public CommandVisualState GetCommandVisualState() => validityCheck switch
+    {
+        EntireCommandStatus.Incomplete => CommandVisualState.Incomplete,
+        EntireCommandStatus.Invalid => CommandVisualState.Invalid,
+        EntireCommandStatus.Valid => CommandVisualState.Valid,
+        _ => CommandVisualState.Default
+    };
+
     public Color CommandColor()
     {
         switch (validityCheck)
