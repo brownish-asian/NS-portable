@@ -19,6 +19,9 @@ public sealed class AppSettings
     // migrate without bringing the WPF project or enum into this build.
     public int LastPreferredLayout { get; set; } = 0;
 
+    // Whether navigation suggestion lists (right and bottom) are enabled.
+    public bool LastOptionsHint { get; set; } = true;
+
     // Avalonia currently cycles through bundled assets only. Store the asset
     // name rather than an executable-relative or platform-specific file path.
     public string LastBackgroundAssetName { get; set; } = "dbw59.jpg";

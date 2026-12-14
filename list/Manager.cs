@@ -25,6 +25,7 @@ public class Manager
     private bool _searchUiRequestedVisible;
     private bool _marksVisible;
     private bool _optionsVisible = true;
+    private bool _isGuidedLayout = true;
 
     private static readonly MovementEnderEntry[] MovementEnderOptions =
     [
@@ -49,11 +50,15 @@ public class Manager
     public Manager(
         Linguist linguist,
         Navigator navigator,
-        BibleDatabase database)
+        BibleDatabase database,
+        bool optionsVisible = true,
+        bool isGuidedLayout = true)
     {
         _linguist = linguist;
         _navigator = navigator;
         _database = database;
+        _optionsVisible = optionsVisible;
+        _isGuidedLayout = isGuidedLayout;
 
         _linguist.ShowMarks += OnMarksVisibilityChanged;
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
@@ -99,10 +104,14 @@ public class Manager
         State currentState = _linguist.getState();
         List<object?> newItems = new();
 
+        // Match WPF: Guided search displays results as soon as they are
+        // available, while Classic search displays them after entering Choice.
+        // Navigation hints are intentionally not part of this condition, so
+        // turning them off never hides or clears a search-results list.
         bool showSearchResults =
             _searchUiRequestedVisible &&
             _linguist.SearchResultsAvailable &&
-            currentState == State.Choice;
+            (_isGuidedLayout || currentState == State.Choice);
 
         if (showSearchResults)
         {
@@ -241,6 +250,15 @@ public class Manager
             return;
 
         _optionsVisible = visible;
+        UpdateList();
+    }
+
+    public void SetGuidedLayout(bool isGuidedLayout)
+    {
+        if (_isGuidedLayout == isGuidedLayout)
+            return;
+
+        _isGuidedLayout = isGuidedLayout;
         UpdateList();
     }
 }

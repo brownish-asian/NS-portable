@@ -1228,8 +1228,10 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return validity;
         }
 
-        //must be a movement-terminated command
-        //if (quantifier == 0) { quantifier = 1; }
+        // A bare j/k means one step, just like ordinary navigation commands.
+        // Without this default, cj/ck/vj/vk were encoded as 0j/0k and did not move.
+        if (quantifier == 0 && (k == 'j' || k == 'k'))
+          quantifier = 1;
 
         if (k == 'j' || k == 'k' || k == ' ')
         {

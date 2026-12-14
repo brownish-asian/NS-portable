@@ -654,6 +654,29 @@ public class Navigator
                 $"Invalid chapter value: {value}"
             );
 
+        if (direction != '\0' && request.BookId == null)
+        {
+            // Relative chapter filters follow the real chapter catalogue, so
+            // moving beyond a book's first/last chapter crosses book boundaries.
+            var chapters = _database.GetChapters();
+            int currentIndex = _database.GetChapterIndex(
+                CurrentVerse.BookId,
+                CurrentVerse.Chapter);
+
+            if (currentIndex < 0 || chapters.Count == 0)
+                throw new InvalidOperationException(
+                    "Current chapter does not exist in the database.");
+
+            long offset = direction == 'j' ? amount : -(long)amount;
+            int destinationIndex = WrapIndex(currentIndex + offset, chapters.Count);
+            var destination = chapters[destinationIndex];
+            request.BookId = destination.BookId;
+            request.Chapter = destination.Chapter;
+            return;
+        }
+
+        // An explicit book filter keeps chapter filtering independent and
+        // numeric, matching the search-filter semantics of the WPF reference.
         request.Chapter = ResolveRelativeValue(
             amount,
             direction,
@@ -687,6 +710,25 @@ public class Navigator
                 $"Invalid verse value: {value}"
             );
 
+        if (direction != '\0' && request.BookId == null && request.Chapter == null)
+        {
+            // With no explicit location filters, relative verse searches move
+            // through actual verse rows, including chapter/book boundaries.
+            long offset = direction == 'j' ? amount : -(long)amount;
+            var destination = _database.MoveVerse(
+                CurrentVerse.BookId,
+                CurrentVerse.Chapter,
+                CurrentVerse.VerseNumber,
+                offset);
+
+            request.BookId = destination.BookId;
+            request.Chapter = destination.Chapter;
+            request.Verse = destination.VerseNumber;
+            return;
+        }
+
+        // Explicit book/chapter filters remain independent from the verse
+        // filter, as described by the existing search syntax.
         request.Verse = ResolveRelativeValue(
             amount,
             direction,

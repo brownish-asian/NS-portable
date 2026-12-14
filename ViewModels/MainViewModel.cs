@@ -58,6 +58,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly Dictionary<string, Bitmap> _backgroundCache = new();
     private readonly SettingsGuy _settingsGuy;
     private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
+    private bool _optionsVisible = true;
 
     private double lastMeasuredVerseWidth;
     private double lastMeasuredVerseHeight;
@@ -75,6 +76,9 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _translationText = "";
+
+    [ObservableProperty]
+    private string _aliasText = "S-Mode command: No alias found";
 
     [ObservableProperty]
     private string _verseText = "";
@@ -274,6 +278,7 @@ public partial class MainViewModel : ViewModelBase
 
         _backgroundIndex = FindBackgroundIndex(savedSettings.LastBackgroundAssetName);
         IsClassicLayout = savedSettings.LastPreferredLayout == 1;
+        _optionsVisible = savedSettings.LastOptionsHint;
 
         _aliasCatalogue = new AliasCatalogue();
         _inputHandler = new InputHandler();
@@ -288,7 +293,12 @@ public partial class MainViewModel : ViewModelBase
             savedSettings.LastChapterNumber,
             savedSettings.LastVerseNumber,
             _aliasCatalogue);
-        _manager = new Manager(_linguist, _navigator, _database);
+        _manager = new Manager(
+            _linguist,
+            _navigator,
+            _database,
+            _optionsVisible,
+            IsGuidedLayout);
 
         _manager.ListChanged += ListUpdate;
         _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
@@ -311,7 +321,18 @@ public partial class MainViewModel : ViewModelBase
 
     public void HandleKeyPress(KeyEventArgs e)
     {
+        // Translate first, then intercept the resulting character. This is
+        // deliberately layout-independent: Avalonia may report different OEM
+        // key values on different keyboard layouts even though the typed
+        // character is '?'. Match WPF by toggling in every parser mode and
+        // never sending the toggle character into the search/command parser.
         char input = _inputHandler.ProcessKey(e);
+
+        if (input == '?')
+        {
+            ToggleNavigationHints();
+            return;
+        }
 
         // InputHandler uses NUL for keys that have no command representation.
         // Never feed that sentinel into Query/Choice mode as searchable text.
@@ -319,6 +340,13 @@ public partial class MainViewModel : ViewModelBase
             return;
 
         HandleInputCharacter(input);
+    }
+
+    private void ToggleNavigationHints()
+    {
+        _optionsVisible = !_optionsVisible;
+        _manager.SetOptionsVisible(_optionsVisible);
+        SaveSettings();
     }
 
     private void HandleInputCharacter(char input)
@@ -353,6 +381,7 @@ public partial class MainViewModel : ViewModelBase
     {
         Verse currentVerse = _navigator.CurrentVerse;
         TitleText = currentVerse.ToString();
+        AliasText = _navigator.AliasForCurrentVerse();
         VerseText = currentVerse.Text;
         TranslationText = _database.TranslationName().ToUpper();
         ModeText = _linguist.ModeString();
@@ -532,6 +561,7 @@ public partial class MainViewModel : ViewModelBase
             LastVerseNumber = currentVerse.VerseNumber,
             LastTranslationNumber = _database.TranslationNumber(),
             LastPreferredLayout = IsClassicLayout ? 1 : 0,
+            LastOptionsHint = _optionsVisible,
             LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex],
             LastMarks = marks
         };
@@ -804,6 +834,7 @@ public partial class MainViewModel : ViewModelBase
     private void ToggleInterfaceLayout()
     {
         IsClassicLayout = !IsClassicLayout;
+        _manager.SetGuidedLayout(IsGuidedLayout);
         UpdateSearchHintsAndPromptVisibility();
     }
 

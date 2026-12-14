@@ -14,6 +14,7 @@
     x:DataType="vm:MainViewModel"
     Focusable="True"
     Icon="/Assets/avalonia-logo.ico"
+    WindowState="Maximized"
     mc:Ignorable="d">
     <Window.Styles>
         <!--
@@ -163,9 +164,9 @@
                 Margin="3,0"
                 Padding="9,5"
                 Background="#B30B0F16"
-                BorderBrush="#60708090"
-                BorderThickness="1"
-                Classes="searchFilterChip"
+                BorderBrush="Transparent"
+                BorderThickness="2"
+                Classes="bottomListItem searchFilterChip"
                 CornerRadius="5"
                 Cursor="Hand">
                 <TextBlock
@@ -175,7 +176,8 @@
                     FontWeight="SemiBold"
                     Foreground="#F1F5F9"
                     Text="{Binding}"
-                    TextAlignment="Center" />
+                    TextAlignment="Center"
+                    TextWrapping="NoWrap" />
             </Border>
         </DataTemplate>
 
@@ -185,21 +187,22 @@
                 Margin="3,0"
                 Padding="9,5"
                 Background="#B30B0F16"
-                BorderBrush="#60708090"
-                BorderThickness="1"
+                BorderBrush="Transparent"
+                BorderThickness="2"
+                Classes="bottomListItem"
                 CornerRadius="5">
                 <StackPanel Orientation="Horizontal" Spacing="3">
                     <TextBlock
                         VerticalAlignment="Center"
                         FontFamily="Consolas"
-                        FontSize="14"
+                        FontSize="13"
                         FontWeight="Bold"
                         Foreground="#FFEEFF36"
                         Text="{Binding Shortcut}" />
                     <TextBlock
                         VerticalAlignment="Center"
                         FontFamily="Consolas"
-                        FontSize="14"
+                        FontSize="13"
                         Foreground="#F1F5F9"
                         Text="{Binding Meaning}" />
                 </StackPanel>
@@ -225,10 +228,15 @@
             <Setter Property="BorderBrush" Value="Red" />
             <Setter Property="BorderThickness" Value="2" />
         </Style>
-        <Style Selector="Border.searchFilterChip:pointerover">
+        <Style Selector="Border.bottomListItem:pointerover">
             <Setter Property="Background" Value="#E61A2230" />
-            <Setter Property="BorderBrush" Value="#FFEEFF36" />
             <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.bottomListItem">
+            <Setter Property="Background" Value="#E6212938" />
+        </Style>
+        <Style Selector="ListBoxItem:selected:pointerover Border.bottomListItem">
+            <Setter Property="Background" Value="#F02A3547" />
         </Style>
     </Window.Styles>
 
@@ -345,6 +353,21 @@
                 TextAlignment="Right"
                 TextWrapping="Wrap" />
 
+            <!--  Current verse alias, matching the WPF reference position and style.  -->
+            <TextBlock
+                x:Name="aliasBox"
+                Canvas.Left="0"
+                Canvas.Top="1030"
+                Width="1920"
+                FontFamily="Consolas"
+                FontSize="17"
+                FontWeight="Bold"
+                Foreground="#FF54C8FF"
+                IsVisible="{Binding GlobalUiVisible}"
+                Text="{Binding AliasText}"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+
             <!--
                 The horizontal bottom list switches between active search
                 filters and the SPACE / j / k movement endings. Manager owns
@@ -354,22 +377,24 @@
                 x:Name="bottomListBorder"
                 Canvas.Left="30"
                 Canvas.Top="946"
+                Height="58"
+                MinWidth="160"
                 MaxWidth="1500"
-                MaxHeight="58"
                 Padding="2"
                 Background="Transparent"
                 BorderBrush="{Binding BottomListBorderBrush}"
-                BorderThickness="1"
+                BorderThickness="2"
                 ClipToBounds="True"
-                CornerRadius="5"
+                CornerRadius="4"
                 IsVisible="{Binding BottomListIsVisible}">
                 <ListBox
                     x:Name="bottomList"
+                    MinHeight="40"
                     MaxWidth="1494"
                     MaxHeight="52"
                     Padding="0"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
                     Background="Transparent"
                     BorderThickness="0"
                     ItemsSource="{Binding BottomList}"
@@ -389,7 +414,7 @@
                             <Setter Property="HorizontalAlignment" Value="Left" />
                             <Setter Property="HorizontalContentAlignment" Value="Center" />
                             <Setter Property="VerticalContentAlignment" Value="Center" />
-                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="Margin" Value="3,0" />
                             <Setter Property="Padding" Value="0" />
                         </Style>
                         <Style Selector="ListBoxItem:selected">
