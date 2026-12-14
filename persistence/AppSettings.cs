@@ -1,0 +1,29 @@
+using System.Collections.Generic;
+using navigationshurely.data;
+
+namespace navigationshurely.persistence;
+
+/// <summary>
+/// The small set of preferences that the Avalonia build currently supports.
+/// Keep this as data only; platform paths and file handling live elsewhere.
+/// </summary>
+public sealed class AppSettings
+{
+    public int LastBookNumber { get; set; } = 1;
+    public int LastChapterNumber { get; set; } = 1;
+    public int LastVerseNumber { get; set; } = 1;
+    public int LastTranslationNumber { get; set; } = 1;
+
+    // The WPF Layout enum used 0 = Guided and 1 = Classic. Keeping that
+    // representation makes the preference straightforward to understand and
+    // migrate without bringing the WPF project or enum into this build.
+    public int LastPreferredLayout { get; set; } = 0;
+
+    // Avalonia currently cycles through bundled assets only. Store the asset
+    // name rather than an executable-relative or platform-specific file path.
+    public string LastBackgroundAssetName { get; set; } = "dbw59.jpg";
+
+    // Bookmarks intentionally store coordinates only, never Verse objects or
+    // translated text. This matches the current Navigator data model.
+    public Dictionary<int, VerseReference> LastMarks { get; set; } = new();
+}

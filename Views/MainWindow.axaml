@@ -332,7 +332,7 @@
 
             <!--  Search result count mirrors the WPF frequency indicator.  -->
             <TextBlock
-                x:Name="searchSummaryBox"
+                x:Name="frequencyBox"
                 Canvas.Right="30"
                 Canvas.Bottom="180"
                 Width="240"

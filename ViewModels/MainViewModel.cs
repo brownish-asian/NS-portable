@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using Avalonia.Input;
@@ -12,6 +13,7 @@ using navigationshurely.data;
 using navigationshurely.list;
 using navigationshurely.normalinput;
 using navigationshurely.normalmodels;
+using navigationshurely.persistence;
 
 namespace navigationshurely.ViewModels;
 
@@ -54,6 +56,7 @@ public partial class MainViewModel : ViewModelBase
     ];
 
     private readonly Dictionary<string, Bitmap> _backgroundCache = new();
+    private readonly SettingsGuy _settingsGuy;
     private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
 
     private double lastMeasuredVerseWidth;
@@ -266,11 +269,25 @@ public partial class MainViewModel : ViewModelBase
 
     public MainViewModel()
     {
+        _settingsGuy = new SettingsGuy();
+        AppSettings savedSettings = _settingsGuy.loAd();
+
+        _backgroundIndex = FindBackgroundIndex(savedSettings.LastBackgroundAssetName);
+        IsClassicLayout = savedSettings.LastPreferredLayout == 1;
+
         _aliasCatalogue = new AliasCatalogue();
         _inputHandler = new InputHandler();
         _linguist = new Linguist(_aliasCatalogue);
-        _database = BibleDatabase.Master(1);
-        _navigator = new Navigator(_database, new Dictionary<int, VerseReference>(), 1, 1, 1, _aliasCatalogue);
+        _database = BibleDatabase.Master(savedSettings.LastTranslationNumber);
+
+        Dictionary<int, VerseReference> savedMarks = RestoreValidBookmarks(savedSettings.LastMarks);
+        _navigator = new Navigator(
+            _database,
+            savedMarks,
+            savedSettings.LastBookNumber,
+            savedSettings.LastChapterNumber,
+            savedSettings.LastVerseNumber,
+            _aliasCatalogue);
         _manager = new Manager(_linguist, _navigator, _database);
 
         _manager.ListChanged += ListUpdate;
@@ -320,6 +337,11 @@ public partial class MainViewModel : ViewModelBase
         }
 
         InterfaceUpdate(commandWasProcessedByNavigator);
+
+        // Only complete commands are written. Partial input and transient
+        // search/UI state are deliberately not persisted.
+        if (commandWasProcessedByNavigator)
+            SaveSettings();
     }
 
     public void Introduction()
@@ -440,6 +462,90 @@ public partial class MainViewModel : ViewModelBase
         }
 
         BackgroundImage = bitmap;
+    }
+
+    private static int FindBackgroundIndex(string? assetName)
+    {
+        int index = Array.FindIndex(
+            BackgroundAssetNames,
+            candidate => string.Equals(candidate, assetName, StringComparison.OrdinalIgnoreCase));
+
+        return index >= 0
+            ? index
+            : Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
+    }
+
+    private Dictionary<int, VerseReference> RestoreValidBookmarks(
+        Dictionary<int, VerseReference>? savedMarks)
+    {
+        Dictionary<int, VerseReference> restored = new();
+        if (savedMarks is null)
+            return restored;
+
+        foreach (KeyValuePair<int, VerseReference> pair in savedMarks)
+        {
+            VerseReference? reference = pair.Value;
+            if (pair.Key <= 0 || reference is null ||
+                reference.BookId <= 0 || reference.Chapter <= 0 || reference.VerseNumber <= 0)
+            {
+                continue;
+            }
+
+            // A bookmark can outlive an imported/changed translation. Keep only
+            // coordinates that exist in the translation being opened, so a
+            // stale mark cannot make a later teleport throw an exception.
+            if (_database.GetVerse(reference.BookId, reference.Chapter, reference.VerseNumber) is null)
+                continue;
+
+            restored[pair.Key] = new VerseReference
+            {
+                BookId = reference.BookId,
+                Chapter = reference.Chapter,
+                VerseNumber = reference.VerseNumber
+            };
+        }
+
+        return restored;
+    }
+
+    /// <summary>
+    /// Writes only settings represented by the current Avalonia build.
+    /// Called after completed state-changing commands and again on close.
+    /// </summary>
+    public void SaveSettings()
+    {
+        Verse currentVerse = _navigator.CurrentVerse;
+        Dictionary<int, VerseReference> marks = _navigator.BookMarks()
+            .ToDictionary(
+                pair => pair.Key,
+                pair => new VerseReference
+                {
+                    BookId = pair.Value.BookId,
+                    Chapter = pair.Value.Chapter,
+                    VerseNumber = pair.Value.VerseNumber
+                });
+
+        AppSettings settings = new()
+        {
+            LastBookNumber = currentVerse.BookId,
+            LastChapterNumber = currentVerse.Chapter,
+            LastVerseNumber = currentVerse.VerseNumber,
+            LastTranslationNumber = _database.TranslationNumber(),
+            LastPreferredLayout = IsClassicLayout ? 1 : 0,
+            LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex],
+            LastMarks = marks
+        };
+
+        try
+        {
+            _settingsGuy.saVe(settings);
+        }
+        catch (Exception ex)
+        {
+            // A read-only home directory, full disk, or removable filesystem
+            // must not take down navigation. Keep the failure diagnosable.
+            Debug.WriteLine($"Settings could not be saved: {ex}");
+        }
     }
 
     public void ReleaseResources()
@@ -731,6 +837,7 @@ public partial class MainViewModel : ViewModelBase
             case Verse clickedVerse:
                 _navigator.SetCurrentVerse(clickedVerse);
                 InterfaceUpdate();
+                SaveSettings();
                 break;
 
             case BookNameEntry clickedBook:
@@ -742,6 +849,7 @@ public partial class MainViewModel : ViewModelBase
                     Direction = Direct.Absolute
                 });
                 InterfaceUpdate(commandWasProcessedByNavigator: true);
+                SaveSettings();
                 break;
 
             case QuantifierEntry clickedQuantifier:
@@ -754,6 +862,7 @@ public partial class MainViewModel : ViewModelBase
                     {
                         _navigator.ProcessCommand(command);
                         InterfaceUpdate(commandWasProcessedByNavigator: true);
+                        SaveSettings();
                         break;
                     }
                 }
@@ -766,6 +875,7 @@ public partial class MainViewModel : ViewModelBase
                 {
                     _linguist.ClearSuggestionInput();
                     InterfaceUpdate();
+                    SaveSettings();
                 }
                 break;
 

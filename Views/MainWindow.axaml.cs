@@ -139,6 +139,7 @@ public partial class MainWindow : Window
             vm.HelpRequested -= OnHelpRequested;
             vm.CopyTextRequested -= OnCopyTextRequested;
             vm.ExitRequested -= OnExitRequested;
+            vm.SaveSettings();
             vm.ReleaseResources();
         }
 

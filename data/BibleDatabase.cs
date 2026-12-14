@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using System.Linq;
 using navigationshurely.normalmodels;
 using System.IO;
+using navigationshurely.persistence;
 
 namespace navigationshurely.data;
 
@@ -17,8 +18,7 @@ public class BibleDatabase
     private static BibleDatabase? databaseInstance;
 
     private static string UserDatabasePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "navigationshurely",
+        PersistencePaths.UserDataDirectory,
         "bible.db");
 
     // Exposed read-only for importer diagnostics and same-file protection.
