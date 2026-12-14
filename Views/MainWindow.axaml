@@ -271,6 +271,7 @@
                 FontSize="30"
                 FontWeight="Bold"
                 Foreground="White"
+                IsVisible="False"
                 Text="{Binding ModeText}" />
             <Border
                 x:Name="rightListBorder"
@@ -404,7 +405,8 @@
                 Padding="2"
                 BorderBrush="{Binding BufferBoxBorderBrush}"
                 BorderThickness="2"
-                CornerRadius="4">
+                CornerRadius="4"
+                IsVisible="False">
                 <TextBlock
                     x:Name="BufferBox"
                     Classes.incomplete="{Binding IsIncomplete}"
@@ -459,7 +461,275 @@
                     IsVisible="{Binding HintsAreVisible}"
                     Text="{Binding HintTextTwo}" />
 
+
             </StackPanel>
+            <Grid
+                x:Name="guidedHudRegion"
+                Canvas.Left="1480"
+                Canvas.Top="990"
+                Width="400"
+                Height="90">
+                <Viewbox Stretch="Fill">
+                    <Canvas
+                        x:Name="HudCanvas"
+                        Width="400"
+                        Height="90">
+                        <!--  Semicolon commands remain part of the Guided HUD. Search has its own panel below.  -->
+                        <Border
+                            x:Name="semicolonCommandBorder"
+                            Canvas.Left="0"
+                            Canvas.Top="60"
+                            MinWidth="64"
+                            Margin="0,0,15,0"
+                            Padding="6,3"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom"
+                            Background="{Binding ActiveProfile.GuidedHudConfig.Background, Mode=OneWay}"
+                            BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                            BorderThickness="2"
+                            CornerRadius="4"
+                            Cursor="Hand"
+                            MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                            Tag="S"
+                            ToolTip="Select Semicolon mode"
+                            Visibility="Collapsed">
+                            <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                                <TextBlock
+                                    Margin="0,0,4,0"
+                                    FontFamily="Consolas"
+                                    FontSize="20"
+                                    FontWeight="Bold"
+                                    Foreground="{Binding ActiveProfile.GuidedHudConfig.Accent, Mode=OneWay}"
+                                    Text=";" />
+                                <TextBlock
+                                    x:Name="guidedLabel"
+                                    Style="{StaticResource GuidedHudBufferTextStyle}"
+                                    Text="" />
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel
+                            x:Name="guidedHudPanel"
+                            Canvas.Left="80"
+                            Canvas.Top="10"
+                            Width="310"
+                            Orientation="Vertical">
+
+                            <!--  MODE INDICATORS  -->
+                            <Grid Width="298" Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="190" />
+                                    <ColumnDefinition Width="45" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="45" />
+                                </Grid.ColumnDefinitions>
+
+                                <!--  BOOK MODE  -->
+                                <Border
+                                    x:Name="bookModeIndicator"
+                                    Grid.Column="0"
+                                    Margin="2"
+                                    Padding="5,3"
+                                    Background="{Binding ActiveProfile.GuidedHudConfig.Background, Mode=OneWay}"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="B"
+                                    ToolTip="Select Book mode"
+                                    Visibility="Collapsed">
+
+                                    <TextBlock
+                                        x:Name="bsBox"
+                                        FontFamily="Consolas"
+                                        FontSize="18"
+                                        FontWeight="Bold"
+                                        Foreground="{Binding ActiveProfile.GuidedHudConfig.Foreground, Mode=OneWay}"
+                                        Text="BOOK"
+                                        TextAlignment="Center" />
+                                </Border>
+
+                                <!--  CHAPTER MODE  -->
+                                <Border
+                                    x:Name="chapterModeIndicator"
+                                    Grid.Column="1"
+                                    Margin="2"
+                                    Padding="2"
+                                    Background="{Binding ActiveProfile.GuidedHudConfig.Background, Mode=OneWay}"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="C"
+                                    ToolTip="Select Chapter mode"
+                                    Visibility="Collapsed">
+
+                                    <TextBlock
+                                        x:Name="csBox"
+                                        FontFamily="Consolas"
+                                        FontSize="18"
+                                        FontWeight="Bold"
+                                        Foreground="{Binding ActiveProfile.GuidedHudConfig.Foreground, Mode=OneWay}"
+                                        Text="CH"
+                                        TextAlignment="Center" />
+                                </Border>
+
+                                <!--  VERSE MODE  -->
+                                <Border
+                                    x:Name="verseModeIndicator"
+                                    Grid.Column="3"
+                                    Margin="2"
+                                    Padding="2"
+                                    Background="{Binding ActiveProfile.GuidedHudConfig.Background, Mode=OneWay}"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="V"
+                                    ToolTip="Select Verse mode"
+                                    Visibility="Collapsed">
+
+                                    <TextBlock
+                                        x:Name="vsBox"
+                                        FontFamily="Consolas"
+                                        FontSize="18"
+                                        FontWeight="Bold"
+                                        Foreground="{Binding ActiveProfile.GuidedHudConfig.Foreground, Mode=OneWay}"
+                                        Text="VS"
+                                        TextAlignment="Center" />
+                                </Border>
+
+                            </Grid>
+
+                            <!--  CURRENT REFERENCE + COMMAND BUFFER  -->
+                            <Grid Width="298" Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="190" />
+                                    <ColumnDefinition Width="45" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="45" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <!--  BOOK  -->
+                                <Border
+                                    x:Name="bBorder"
+                                    Grid.Column="0"
+                                    Margin="2"
+                                    Padding="2"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="2"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="B"
+                                    ToolTip="Select Book mode"
+                                    Visibility="{Binding Visibility, ElementName=guidedBookBox}">
+
+                                    <TextBlock
+                                        x:Name="guidedBookBox"
+                                        Foreground="White"
+                                        Style="{StaticResource GuidedHudBufferTextStyle}"
+                                        Visibility="Collapsed" />
+                                </Border>
+
+                                <!--  CHAPTER  -->
+                                <Border
+                                    x:Name="cBorder"
+                                    Grid.Column="1"
+                                    Margin="2"
+                                    Padding="2"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="2"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="C"
+                                    ToolTip="Select Chapter mode"
+                                    Visibility="{Binding Visibility, ElementName=guidedChapterBox}">
+
+                                    <TextBlock
+                                        x:Name="guidedChapterBox"
+                                        Foreground="White"
+                                        Style="{StaticResource GuidedHudBufferTextStyle}"
+                                        Visibility="Collapsed" />
+                                </Border>
+
+                                <!--  SEPARATOR  -->
+                                <Border
+                                    x:Name="sBorder"
+                                    Grid.Column="2"
+                                    Margin="2"
+                                    Padding="2"
+                                    BorderBrush="#20FFFFFF"
+                                    BorderThickness="2"
+                                    CornerRadius="4"
+                                    Visibility="{Binding Visibility, ElementName=semiColonBox}">
+
+                                    <TextBlock
+                                        x:Name="semiColonBox"
+                                        VerticalAlignment="Center"
+                                        FontFamily="Consolas"
+                                        FontSize="20"
+                                        FontWeight="Bold"
+                                        Foreground="White"
+                                        Text=":"
+                                        TextAlignment="Center"
+                                        Visibility="Collapsed" />
+                                </Border>
+
+                                <!--  VERSE  -->
+                                <Border
+                                    x:Name="vBorder"
+                                    Grid.Column="3"
+                                    Margin="2"
+                                    Padding="2"
+                                    BorderBrush="{Binding ActiveProfile.GuidedHudConfig.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="2"
+                                    CornerRadius="4"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="GuidedModeBox_MouseLeftButtonUp"
+                                    Tag="V"
+                                    ToolTip="Select Verse mode"
+                                    Visibility="{Binding Visibility, ElementName=guidedVerseBox}">
+
+                                    <TextBlock
+                                        x:Name="guidedVerseBox"
+                                        Foreground="White"
+                                        Style="{StaticResource GuidedHudBufferTextStyle}"
+                                        Visibility="Collapsed" />
+                                </Border>
+
+                            </Grid>
+                        </StackPanel>
+                    </Canvas>
+                </Viewbox>
+                <!--
+                    This small edit-only hit target is in an unused corner of the HUD region.
+                    It keeps the HUD selectable even while Guided controls are hidden in Classic layout.
+                -->
+                <Border
+                    x:Name="guidedHudEditSurface"
+                    Padding="5,2"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Background="#DD071320"
+                    BorderBrush="#FF54C8FF"
+                    BorderThickness="1"
+                    CornerRadius="3"
+                    IsHitTestVisible="True"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        FontFamily="Consolas"
+                        FontSize="11"
+                        FontWeight="Bold"
+                        Foreground="White"
+                        Text="HUD" />
+                </Border>
+            </Grid>
         </Canvas>
     </Viewbox>
 </Window>
