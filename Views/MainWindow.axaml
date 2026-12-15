@@ -7,6 +7,7 @@
     xmlns:list="using:navigationshurely.list"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:system="using:System"
+    xmlns:views="using:navigationshurely.Views"
     xmlns:vm="using:navigationshurely.ViewModels"
     Title="navigationshurely"
     d:DesignHeight="450"
@@ -245,567 +246,577 @@
     </Window.Background>
 
     <Viewbox x:Name="MainGuy" Stretch="Uniform">
-        <Canvas
-            x:Name="MainCanvas"
+        <Grid
             Width="1920"
-            Height="1080">
-            <TextBlock
-                x:Name="TitleBox"
-                Canvas.Left="96"
-                Canvas.Top="90"
-                FontFamily="Arial"
-                FontSize="70"
-                FontWeight="Bold"
-                Foreground="White"
-                Text="{Binding TitleText}"
-                TextAlignment="Left"
-                TextTrimming="None"
-                TextWrapping="NoWrap" />
-            <TextBlock
-                x:Name="TranslationBox"
-                Canvas.Left="96"
-                Canvas.Top="162"
-                FontFamily="Arial"
-                FontSize="40"
-                FontStyle="Italic"
-                FontWeight="Bold"
-                Foreground="Yellow"
-                Text="{Binding TranslationText}"
-                TextAlignment="Left"
-                TextWrapping="Wrap" />
-            <TextBlock
-                x:Name="VerseBox"
-                Canvas.Left="96"
-                Canvas.Top="230"
-                Width="{Binding VerseWidth}"
-                Height="{Binding VerseHeight}"
-                FontFamily="Arial"
-                FontSize="{Binding VerseSize}"
-                FontWeight="Bold"
-                Foreground="White"
-                Text="{Binding VerseText}"
-                TextAlignment="Center"
-                TextWrapping="Wrap" />
-
-            <TextBlock
-                x:Name="ModeBox"
-                Canvas.Right="30"
-                Canvas.Bottom="80"
-                FontSize="30"
-                FontWeight="Bold"
-                Foreground="White"
-                IsVisible="{Binding ClassicUiIsVisible}"
-                Text="{Binding ModeText}" />
-            <Border
-                x:Name="rightListBorder"
-                Canvas.Left="1830"
-                Canvas.Top="173"
-                MaxWidth="90"
-                MaxHeight="700"
-                Padding="2"
-                Background="Transparent"
-                BorderBrush="{Binding RightListBorderBrush}"
-                BorderThickness="1"
-                ClipToBounds="True"
-                CornerRadius="4"
-                IsVisible="{Binding RightListIsVisible}">
-                <ListBox
-                    x:Name="rightList"
-                    MaxWidth="354"
-                    MaxHeight="694"
-                    Padding="0"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Background="Transparent"
-                    ItemsSource="{Binding RightList}"
-                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                    ScrollViewer.VerticalScrollBarVisibility="Hidden"
-                    SelectionChanged="rightList_SelectionChanged"
-                    SelectionMode="Single">
-                    <ListBox.Styles>
-                        <Style Selector="ListBoxItem">
-                            <Setter Property="Background" Value="Transparent" />
-                            <Setter Property="BorderThickness" Value="0" />
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Margin" Value="0,3" />
-                            <Setter Property="Padding" Value="0" />
-                            <Setter Property="VerticalContentAlignment" Value="Center" />
-                        </Style>
-                        <Style Selector="ListBoxItem:selected">
-                            <Setter Property="Background" Value="Transparent" />
-                        </Style>
-                    </ListBox.Styles>
-                </ListBox>
-            </Border>
-
-            <!--  Search result count mirrors the WPF frequency indicator.  -->
-            <TextBlock
-                x:Name="frequencyBox"
-                Canvas.Right="30"
-                Canvas.Bottom="180"
-                Width="240"
-                FontFamily="Consolas"
-                FontSize="17"
-                FontWeight="Bold"
-                Foreground="#FF9FCBDF"
-                IsVisible="{Binding SearchSummaryIsVisible}"
-                Text="{Binding SearchSummaryText}"
-                TextAlignment="Right"
-                TextWrapping="Wrap" />
-
-            <!--  Current verse alias, matching the WPF reference position and style.  -->
-            <TextBlock
-                x:Name="aliasBox"
-                Canvas.Left="0"
-                Canvas.Top="1030"
+            Height="1080"
+            ClipToBounds="True">
+            <Canvas
+                x:Name="MainCanvas"
                 Width="1920"
-                FontFamily="Consolas"
-                FontSize="17"
-                FontWeight="Bold"
-                Foreground="#FF54C8FF"
-                IsVisible="{Binding GlobalUiVisible}"
-                Text="{Binding AliasText}"
-                TextAlignment="Center"
-                TextWrapping="Wrap" />
-
-            <!--
-                The horizontal bottom list switches between active search
-                filters and the SPACE / j / k movement endings. Manager owns
-                its contents and visibility; this view only presents them.
-            -->
-            <Border
-                x:Name="bottomListBorder"
-                Canvas.Left="30"
-                Canvas.Top="946"
-                Height="58"
-                MinWidth="160"
-                MaxWidth="1500"
-                Padding="2"
-                Background="Transparent"
-                BorderBrush="{Binding BottomListBorderBrush}"
-                BorderThickness="2"
-                ClipToBounds="True"
-                CornerRadius="4"
-                IsVisible="{Binding BottomListIsVisible}">
-                <ListBox
-                    x:Name="bottomList"
-                    MinHeight="40"
-                    MaxWidth="1494"
-                    MaxHeight="52"
-                    Padding="0"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
-                    Background="Transparent"
-                    BorderThickness="0"
-                    ItemsSource="{Binding BottomList}"
-                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                    ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                    SelectionChanged="bottomList_SelectionChanged"
-                    SelectionMode="Single">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBox.Styles>
-                        <Style Selector="ListBoxItem">
-                            <Setter Property="Background" Value="Transparent" />
-                            <Setter Property="BorderThickness" Value="0" />
-                            <Setter Property="HorizontalAlignment" Value="Left" />
-                            <Setter Property="HorizontalContentAlignment" Value="Center" />
-                            <Setter Property="VerticalContentAlignment" Value="Center" />
-                            <Setter Property="Margin" Value="3,0" />
-                            <Setter Property="Padding" Value="0" />
-                        </Style>
-                        <Style Selector="ListBoxItem:selected">
-                            <Setter Property="Background" Value="Transparent" />
-                        </Style>
-                    </ListBox.Styles>
-                </ListBox>
-            </Border>
-
-            <!--  Only shown when the parser has an edited, submit-ready draft.  -->
-            <!--
-                Dedicated Guided Search surface. It is distinct from the
-                semicolon-command chip and is only shown during Search Mode.
-            -->
-            <Border
-                x:Name="searchBorder"
-                Canvas.Left="30"
-                Canvas.Top="860"
-                Width="420"
-                Height="72"
-                Padding="14,9"
-                Background="{Binding GuidedSearchBackgroundBrush}"
-                BorderBrush="{Binding GuidedSearchBorderBrush}"
-                BorderThickness="1"
-                ClipToBounds="True"
-                CornerRadius="6"
-                IsVisible="{Binding GuidedSearchPanelIsVisible}"
-                ZIndex="5">
-                <Grid VerticalAlignment="Center" ColumnDefinitions="Auto,*">
-                    <TextBlock
-                        Grid.Column="0"
-                        Margin="0,0,16,0"
-                        VerticalAlignment="Center"
-                        FontFamily="Consolas"
-                        FontSize="14"
-                        FontWeight="Bold"
-                        Foreground="{Binding GuidedSearchAccentBrush}"
-                        Text="SEARCH" />
-                    <TextBlock
-                        x:Name="guidedSearchText"
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        FontFamily="Consolas"
-                        FontSize="19"
-                        FontWeight="SemiBold"
-                        Foreground="{Binding GuidedSearchForegroundBrush}"
-                        Text="{Binding GuidedSearchText}"
-                        TextAlignment="Left"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="NoWrap" />
-                </Grid>
-            </Border>
-
-            <TextBlock
-                x:Name="refreshSearchBox"
-                Canvas.Left="650"
-                Canvas.Top="1011"
-                Width="620"
-                FontFamily="Consolas"
-                FontSize="16"
-                FontWeight="Bold"
-                Foreground="#FFEEFF36"
-                IsVisible="{Binding RefreshSearchBoxIsVisible}"
-                Text="Press [Enter] to refresh search"
-                TextAlignment="Center" />
-
-            <Border
-                x:Name="BufferBoxBorder"
-                Canvas.Right="30"
-                Canvas.Bottom="50"
-                Padding="2"
-                BorderBrush="{Binding BufferBoxBorderBrush}"
-                BorderThickness="2"
-                CornerRadius="4"
-                IsVisible="{Binding ClassicUiIsVisible}">
+                Height="1080">
                 <TextBlock
-                    x:Name="BufferBox"
-                    Classes.incomplete="{Binding IsIncomplete}"
-                    Classes.invalid="{Binding IsInvalid}"
-                    Classes.valid="{Binding IsValid}"
-                    Classes.validSubtle="{Binding IsValidSubtle}"
-                    FontSize="20"
+                    x:Name="TitleBox"
+                    Canvas.Left="96"
+                    Canvas.Top="90"
+                    FontFamily="Arial"
+                    FontSize="70"
                     FontWeight="Bold"
-                    Foreground="Black"
-                    Text="{Binding BufferText}">
-                    <TextBlock.Styles>
-                        <!--  Default: Color.FromRgb(197, 206, 216)  -->
-                        <Style Selector="TextBlock">
-                            <Setter Property="Background" Value="#C5CED8" />
-                        </Style>
-
-                        <!--  Incomplete: Color.FromRgb(85, 200, 208)  -->
-                        <Style Selector="TextBlock.incomplete">
-                            <Setter Property="Background" Value="#55C8D0" />
-                        </Style>
-
-                        <!--  Invalid: Color.FromRgb(255, 107, 120)  -->
-                        <Style Selector="TextBlock.invalid">
-                            <Setter Property="Background" Value="#FF6B78" />
-                        </Style>
-
-                        <!--  Valid: Color.FromRgb(142, 214, 165)  -->
-                        <Style Selector="TextBlock.valid">
-                            <Setter Property="Background" Value="#8ED6A5" />
-                        </Style>
-
-                        <!--  ValidSubtle: Color.FromArgb(0x55, 0x07, 0x13, 0x20)  -->
-                        <Style Selector="TextBlock.validSubtle">
-                            <Setter Property="Background" Value="#55071320" />
-                        </Style>
-                    </TextBlock.Styles>
-                </TextBlock>
-            </Border>
-            <StackPanel
-                Canvas.Left="100"
-                Canvas.Top="1010"
-                Orientation="Vertical"
-                Spacing="5">
+                    Foreground="White"
+                    Text="{Binding TitleText}"
+                    TextAlignment="Left"
+                    TextTrimming="None"
+                    TextWrapping="NoWrap" />
                 <TextBlock
-                    x:Name="HintBoxOne"
-                    FontSize="25"
-                    IsVisible="{Binding HintsAreVisible}"
-                    Text="{Binding HintTextOne}" />
+                    x:Name="TranslationBox"
+                    Canvas.Left="96"
+                    Canvas.Top="162"
+                    FontFamily="Arial"
+                    FontSize="40"
+                    FontStyle="Italic"
+                    FontWeight="Bold"
+                    Foreground="Yellow"
+                    Text="{Binding TranslationText}"
+                    TextAlignment="Left"
+                    TextWrapping="Wrap" />
                 <TextBlock
-                    x:Name="HintBoxTwo"
-                    FontSize="25"
-                    IsVisible="{Binding HintBoxTwoIsVisible}"
-                    Text="{Binding HintTextTwo}" />
+                    x:Name="VerseBox"
+                    Canvas.Left="96"
+                    Canvas.Top="230"
+                    Width="{Binding VerseWidth}"
+                    Height="{Binding VerseHeight}"
+                    FontFamily="Arial"
+                    FontSize="{Binding VerseSize}"
+                    FontWeight="Bold"
+                    Foreground="White"
+                    Text="{Binding VerseText}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+
+                <TextBlock
+                    x:Name="ModeBox"
+                    Canvas.Right="30"
+                    Canvas.Bottom="80"
+                    FontSize="30"
+                    FontWeight="Bold"
+                    Foreground="White"
+                    IsVisible="{Binding ClassicUiIsVisible}"
+                    Text="{Binding ModeText}" />
+                <Border
+                    x:Name="rightListBorder"
+                    Canvas.Left="1830"
+                    Canvas.Top="173"
+                    MaxWidth="90"
+                    MaxHeight="700"
+                    Padding="2"
+                    Background="Transparent"
+                    BorderBrush="{Binding RightListBorderBrush}"
+                    BorderThickness="1"
+                    ClipToBounds="True"
+                    CornerRadius="4"
+                    IsVisible="{Binding RightListIsVisible}">
+                    <ListBox
+                        x:Name="rightList"
+                        MaxWidth="354"
+                        MaxHeight="694"
+                        Padding="0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Background="Transparent"
+                        ItemsSource="{Binding RightList}"
+                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                        ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                        SelectionChanged="rightList_SelectionChanged"
+                        SelectionMode="Single">
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Margin" Value="0,3" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="VerticalContentAlignment" Value="Center" />
+                            </Style>
+                            <Style Selector="ListBoxItem:selected">
+                                <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                        </ListBox.Styles>
+                    </ListBox>
+                </Border>
+
+                <!--  Search result count mirrors the WPF frequency indicator.  -->
+                <TextBlock
+                    x:Name="frequencyBox"
+                    Canvas.Right="30"
+                    Canvas.Bottom="180"
+                    Width="240"
+                    FontFamily="Consolas"
+                    FontSize="17"
+                    FontWeight="Bold"
+                    Foreground="#FF9FCBDF"
+                    IsVisible="{Binding SearchSummaryIsVisible}"
+                    Text="{Binding SearchSummaryText}"
+                    TextAlignment="Right"
+                    TextWrapping="Wrap" />
+
+                <!--  Current verse alias, matching the WPF reference position and style.  -->
+                <TextBlock
+                    x:Name="aliasBox"
+                    Canvas.Left="0"
+                    Canvas.Top="1030"
+                    Width="1920"
+                    FontFamily="Consolas"
+                    FontSize="17"
+                    FontWeight="Bold"
+                    Foreground="#FF54C8FF"
+                    IsVisible="{Binding GlobalUiVisible}"
+                    Text="{Binding AliasText}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+
+                <!--
+                    The horizontal bottom list switches between active search
+                    filters and the SPACE / j / k movement endings. Manager owns
+                    its contents and visibility; this view only presents them.
+                -->
+                <Border
+                    x:Name="bottomListBorder"
+                    Canvas.Left="30"
+                    Canvas.Top="946"
+                    Height="58"
+                    MinWidth="160"
+                    MaxWidth="1500"
+                    Padding="2"
+                    Background="Transparent"
+                    BorderBrush="{Binding BottomListBorderBrush}"
+                    BorderThickness="2"
+                    ClipToBounds="True"
+                    CornerRadius="4"
+                    IsVisible="{Binding BottomListIsVisible}">
+                    <ListBox
+                        x:Name="bottomList"
+                        MinHeight="40"
+                        MaxWidth="1494"
+                        MaxHeight="52"
+                        Padding="0"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ItemsSource="{Binding BottomList}"
+                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                        ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                        SelectionChanged="bottomList_SelectionChanged"
+                        SelectionMode="Single">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="HorizontalAlignment" Value="Left" />
+                                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                                <Setter Property="VerticalContentAlignment" Value="Center" />
+                                <Setter Property="Margin" Value="3,0" />
+                                <Setter Property="Padding" Value="0" />
+                            </Style>
+                            <Style Selector="ListBoxItem:selected">
+                                <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                        </ListBox.Styles>
+                    </ListBox>
+                </Border>
+
+                <!--  Only shown when the parser has an edited, submit-ready draft.  -->
+                <!--
+                    Dedicated Guided Search surface. It is distinct from the
+                    semicolon-command chip and is only shown during Search Mode.
+                -->
+                <Border
+                    x:Name="searchBorder"
+                    Canvas.Left="30"
+                    Canvas.Top="860"
+                    Width="420"
+                    Height="72"
+                    Padding="14,9"
+                    Background="{Binding GuidedSearchBackgroundBrush}"
+                    BorderBrush="{Binding GuidedSearchBorderBrush}"
+                    BorderThickness="1"
+                    ClipToBounds="True"
+                    CornerRadius="6"
+                    IsVisible="{Binding GuidedSearchPanelIsVisible}"
+                    ZIndex="5">
+                    <Grid VerticalAlignment="Center" ColumnDefinitions="Auto,*">
+                        <TextBlock
+                            Grid.Column="0"
+                            Margin="0,0,16,0"
+                            VerticalAlignment="Center"
+                            FontFamily="Consolas"
+                            FontSize="14"
+                            FontWeight="Bold"
+                            Foreground="{Binding GuidedSearchAccentBrush}"
+                            Text="SEARCH" />
+                        <TextBlock
+                            x:Name="guidedSearchText"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontFamily="Consolas"
+                            FontSize="19"
+                            FontWeight="SemiBold"
+                            Foreground="{Binding GuidedSearchForegroundBrush}"
+                            Text="{Binding GuidedSearchText}"
+                            TextAlignment="Left"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="NoWrap" />
+                    </Grid>
+                </Border>
+
+                <TextBlock
+                    x:Name="refreshSearchBox"
+                    Canvas.Left="650"
+                    Canvas.Top="1011"
+                    Width="620"
+                    FontFamily="Consolas"
+                    FontSize="16"
+                    FontWeight="Bold"
+                    Foreground="#FFEEFF36"
+                    IsVisible="{Binding RefreshSearchBoxIsVisible}"
+                    Text="Press [Enter] to refresh search"
+                    TextAlignment="Center" />
+
+                <Border
+                    x:Name="BufferBoxBorder"
+                    Canvas.Right="30"
+                    Canvas.Bottom="50"
+                    Padding="2"
+                    BorderBrush="{Binding BufferBoxBorderBrush}"
+                    BorderThickness="2"
+                    CornerRadius="4"
+                    IsVisible="{Binding ClassicUiIsVisible}">
+                    <TextBlock
+                        x:Name="BufferBox"
+                        Classes.incomplete="{Binding IsIncomplete}"
+                        Classes.invalid="{Binding IsInvalid}"
+                        Classes.valid="{Binding IsValid}"
+                        Classes.validSubtle="{Binding IsValidSubtle}"
+                        FontSize="20"
+                        FontWeight="Bold"
+                        Foreground="Black"
+                        Text="{Binding BufferText}">
+                        <TextBlock.Styles>
+                            <!--  Default: Color.FromRgb(197, 206, 216)  -->
+                            <Style Selector="TextBlock">
+                                <Setter Property="Background" Value="#C5CED8" />
+                            </Style>
+
+                            <!--  Incomplete: Color.FromRgb(85, 200, 208)  -->
+                            <Style Selector="TextBlock.incomplete">
+                                <Setter Property="Background" Value="#55C8D0" />
+                            </Style>
+
+                            <!--  Invalid: Color.FromRgb(255, 107, 120)  -->
+                            <Style Selector="TextBlock.invalid">
+                                <Setter Property="Background" Value="#FF6B78" />
+                            </Style>
+
+                            <!--  Valid: Color.FromRgb(142, 214, 165)  -->
+                            <Style Selector="TextBlock.valid">
+                                <Setter Property="Background" Value="#8ED6A5" />
+                            </Style>
+
+                            <!--  ValidSubtle: Color.FromArgb(0x55, 0x07, 0x13, 0x20)  -->
+                            <Style Selector="TextBlock.validSubtle">
+                                <Setter Property="Background" Value="#55071320" />
+                            </Style>
+                        </TextBlock.Styles>
+                    </TextBlock>
+                </Border>
+                <StackPanel
+                    Canvas.Left="100"
+                    Canvas.Top="1010"
+                    Orientation="Vertical"
+                    Spacing="5">
+                    <TextBlock
+                        x:Name="HintBoxOne"
+                        FontSize="25"
+                        IsVisible="{Binding HintsAreVisible}"
+                        Text="{Binding HintTextOne}" />
+                    <TextBlock
+                        x:Name="HintBoxTwo"
+                        FontSize="25"
+                        IsVisible="{Binding HintBoxTwoIsVisible}"
+                        Text="{Binding HintTextTwo}" />
 
 
-            </StackPanel>
-            <Grid
-                x:Name="guidedHudRegion"
-                Canvas.Left="1400"
-                Canvas.Top="972"
-                Width="480"
-                Height="108"
-                IsVisible="{Binding GuidedHudIsVisible}">
-                <Viewbox Stretch="Fill">
-                    <Canvas
-                        x:Name="HudCanvas"
-                        Width="400"
-                        Height="90">
-                        <!--  Semicolon commands remain part of the Guided HUD. Search has its own panel below.  -->
-                        <Border
-                            x:Name="semicolonCommandBorder"
-                            Canvas.Left="0"
-                            Canvas.Top="60"
-                            MinWidth="64"
-                            Margin="0,0,15,0"
-                            Padding="6,3"
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Bottom"
-                            Background="{Binding SemicolonCommandBackgroundBrush}"
-                            BorderBrush="{Binding GuidedHudAccentBrush}"
-                            BorderThickness="2"
-                            CornerRadius="4"
-                            Cursor="Hand"
-                            IsVisible="{Binding SemicolonCommandIsVisible}"
-                            PointerReleased="GuidedModeBox_PointerReleased"
-                            Tag="S"
-                            ToolTip.Tip="Select Semicolon mode">
-                            <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
-                                <TextBlock
-                                    Margin="0,0,4,0"
-                                    FontFamily="Consolas"
-                                    FontSize="20"
-                                    FontWeight="Bold"
-                                    Foreground="{Binding GuidedHudAccentBrush}"
-                                    Text=";" />
-                                <TextBlock
-                                    x:Name="guidedLabel"
-                                    Classes="guidedHudBufferText"
-                                    Text="{Binding SemicolonCommandText}" />
-                            </StackPanel>
-                        </Border>
-
-                        <StackPanel
-                            x:Name="guidedHudPanel"
-                            Canvas.Left="80"
-                            Canvas.Top="10"
-                            Width="310"
-                            Orientation="Vertical">
-
-                            <!--  MODE INDICATORS  -->
-                            <Grid Width="298" Margin="0,0,0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="190" />
-                                    <ColumnDefinition Width="45" />
-                                    <ColumnDefinition Width="18" />
-                                    <ColumnDefinition Width="45" />
-                                </Grid.ColumnDefinitions>
-
-                                <!--  BOOK MODE  -->
-                                <Border
-                                    x:Name="bookModeIndicator"
-                                    Grid.Column="0"
-                                    Margin="2"
-                                    Padding="5,3"
-                                    Background="{Binding BookModeBackgroundBrush}"
-                                    BorderBrush="{Binding GuidedHudBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="B"
-                                    ToolTip.Tip="Select Book mode">
-
+                </StackPanel>
+                <Grid
+                    x:Name="guidedHudRegion"
+                    Canvas.Left="1400"
+                    Canvas.Top="972"
+                    Width="480"
+                    Height="108"
+                    IsVisible="{Binding GuidedHudIsVisible}">
+                    <Viewbox Stretch="Fill">
+                        <Canvas
+                            x:Name="HudCanvas"
+                            Width="400"
+                            Height="90">
+                            <!--  Semicolon commands remain part of the Guided HUD. Search has its own panel below.  -->
+                            <Border
+                                x:Name="semicolonCommandBorder"
+                                Canvas.Left="0"
+                                Canvas.Top="60"
+                                MinWidth="64"
+                                Margin="0,0,15,0"
+                                Padding="6,3"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Bottom"
+                                Background="{Binding SemicolonCommandBackgroundBrush}"
+                                BorderBrush="{Binding GuidedHudAccentBrush}"
+                                BorderThickness="2"
+                                CornerRadius="4"
+                                Cursor="Hand"
+                                IsVisible="{Binding SemicolonCommandIsVisible}"
+                                PointerReleased="GuidedModeBox_PointerReleased"
+                                Tag="S"
+                                ToolTip.Tip="Select Semicolon mode">
+                                <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
                                     <TextBlock
-                                        x:Name="bsBox"
-                                        FontFamily="Consolas"
-                                        FontSize="18"
-                                        FontWeight="Bold"
-                                        Foreground="{Binding GuidedHudForegroundBrush}"
-                                        Text="{Binding BookModeText}"
-                                        TextAlignment="Center" />
-                                </Border>
-
-                                <!--  CHAPTER MODE  -->
-                                <Border
-                                    x:Name="chapterModeIndicator"
-                                    Grid.Column="1"
-                                    Margin="2"
-                                    Padding="2"
-                                    Background="{Binding ChapterModeBackgroundBrush}"
-                                    BorderBrush="{Binding GuidedHudBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="C"
-                                    ToolTip.Tip="Select Chapter mode">
-
-                                    <TextBlock
-                                        x:Name="csBox"
-                                        FontFamily="Consolas"
-                                        FontSize="18"
-                                        FontWeight="Bold"
-                                        Foreground="{Binding GuidedHudForegroundBrush}"
-                                        Text="{Binding ChapterModeText}"
-                                        TextAlignment="Center" />
-                                </Border>
-
-                                <!--  VERSE MODE  -->
-                                <Border
-                                    x:Name="verseModeIndicator"
-                                    Grid.Column="3"
-                                    Margin="2"
-                                    Padding="2"
-                                    Background="{Binding VerseModeBackgroundBrush}"
-                                    BorderBrush="{Binding GuidedHudBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="V"
-                                    ToolTip.Tip="Select Verse mode">
-
-                                    <TextBlock
-                                        x:Name="vsBox"
-                                        FontFamily="Consolas"
-                                        FontSize="18"
-                                        FontWeight="Bold"
-                                        Foreground="{Binding GuidedHudForegroundBrush}"
-                                        Text="{Binding VerseModeText}"
-                                        TextAlignment="Center" />
-                                </Border>
-
-                            </Grid>
-
-                            <!--  CURRENT REFERENCE + COMMAND BUFFER  -->
-                            <Grid Width="298" Margin="0,0,0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="190" />
-                                    <ColumnDefinition Width="45" />
-                                    <ColumnDefinition Width="18" />
-                                    <ColumnDefinition Width="45" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <!--  BOOK  -->
-                                <Border
-                                    x:Name="bBorder"
-                                    Grid.Column="0"
-                                    Margin="2"
-                                    Padding="2"
-                                    BorderBrush="{Binding BookReferenceBorderBrush}"
-                                    BorderThickness="2"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="B"
-                                    ToolTip.Tip="Select Book mode">
-
-                                    <TextBlock
-                                        x:Name="guidedBookBox"
-                                        Classes="guidedHudBufferText"
-                                        Foreground="White"
-                                        Text="{Binding GuidedBookText}" />
-                                </Border>
-
-                                <!--  CHAPTER  -->
-                                <Border
-                                    x:Name="cBorder"
-                                    Grid.Column="1"
-                                    Margin="2"
-                                    Padding="2"
-                                    BorderBrush="{Binding ChapterReferenceBorderBrush}"
-                                    BorderThickness="2"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="C"
-                                    ToolTip.Tip="Select Chapter mode">
-
-                                    <TextBlock
-                                        x:Name="guidedChapterBox"
-                                        Classes="guidedHudBufferText"
-                                        Foreground="White"
-                                        Text="{Binding GuidedChapterText}" />
-                                </Border>
-
-                                <!--  SEPARATOR  -->
-                                <Border
-                                    x:Name="sBorder"
-                                    Grid.Column="2"
-                                    Margin="2"
-                                    Padding="2"
-                                    BorderBrush="#20FFFFFF"
-                                    BorderThickness="2"
-                                    CornerRadius="4">
-
-                                    <TextBlock
-                                        x:Name="semiColonBox"
-                                        VerticalAlignment="Center"
+                                        Margin="0,0,4,0"
                                         FontFamily="Consolas"
                                         FontSize="20"
                                         FontWeight="Bold"
-                                        Foreground="White"
-                                        Text=":"
-                                        TextAlignment="Center" />
-                                </Border>
-
-                                <!--  VERSE  -->
-                                <Border
-                                    x:Name="vBorder"
-                                    Grid.Column="3"
-                                    Margin="2"
-                                    Padding="2"
-                                    BorderBrush="{Binding VerseReferenceBorderBrush}"
-                                    BorderThickness="2"
-                                    CornerRadius="4"
-                                    Cursor="Hand"
-                                    PointerReleased="GuidedModeBox_PointerReleased"
-                                    Tag="V"
-                                    ToolTip.Tip="Select Verse mode">
-
+                                        Foreground="{Binding GuidedHudAccentBrush}"
+                                        Text=";" />
                                     <TextBlock
-                                        x:Name="guidedVerseBox"
+                                        x:Name="guidedLabel"
                                         Classes="guidedHudBufferText"
-                                        Foreground="White"
-                                        Text="{Binding GuidedVerseText}" />
-                                </Border>
+                                        Text="{Binding SemicolonCommandText}" />
+                                </StackPanel>
+                            </Border>
 
-                            </Grid>
-                        </StackPanel>
-                    </Canvas>
-                </Viewbox>
-                <!--
-                    This small edit-only hit target is in an unused corner of the HUD region.
-                    It keeps the HUD selectable even while Guided controls are hidden in Classic layout.
-                -->
-                <Border
-                    x:Name="guidedHudEditSurface"
-                    Padding="5,2"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Background="#DD071320"
-                    BorderBrush="#FF54C8FF"
-                    BorderThickness="1"
-                    CornerRadius="3"
-                    IsHitTestVisible="True"
-                    IsVisible="False">
-                    <TextBlock
-                        FontFamily="Consolas"
-                        FontSize="11"
-                        FontWeight="Bold"
-                        Foreground="White"
-                        Text="HUD" />
-                </Border>
-            </Grid>
-        </Canvas>
+                            <StackPanel
+                                x:Name="guidedHudPanel"
+                                Canvas.Left="80"
+                                Canvas.Top="10"
+                                Width="310"
+                                Orientation="Vertical">
+
+                                <!--  MODE INDICATORS  -->
+                                <Grid Width="298" Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="190" />
+                                        <ColumnDefinition Width="45" />
+                                        <ColumnDefinition Width="18" />
+                                        <ColumnDefinition Width="45" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!--  BOOK MODE  -->
+                                    <Border
+                                        x:Name="bookModeIndicator"
+                                        Grid.Column="0"
+                                        Margin="2"
+                                        Padding="5,3"
+                                        Background="{Binding BookModeBackgroundBrush}"
+                                        BorderBrush="{Binding GuidedHudBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="B"
+                                        ToolTip.Tip="Select Book mode">
+
+                                        <TextBlock
+                                            x:Name="bsBox"
+                                            FontFamily="Consolas"
+                                            FontSize="18"
+                                            FontWeight="Bold"
+                                            Foreground="{Binding GuidedHudForegroundBrush}"
+                                            Text="{Binding BookModeText}"
+                                            TextAlignment="Center" />
+                                    </Border>
+
+                                    <!--  CHAPTER MODE  -->
+                                    <Border
+                                        x:Name="chapterModeIndicator"
+                                        Grid.Column="1"
+                                        Margin="2"
+                                        Padding="2"
+                                        Background="{Binding ChapterModeBackgroundBrush}"
+                                        BorderBrush="{Binding GuidedHudBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="C"
+                                        ToolTip.Tip="Select Chapter mode">
+
+                                        <TextBlock
+                                            x:Name="csBox"
+                                            FontFamily="Consolas"
+                                            FontSize="18"
+                                            FontWeight="Bold"
+                                            Foreground="{Binding GuidedHudForegroundBrush}"
+                                            Text="{Binding ChapterModeText}"
+                                            TextAlignment="Center" />
+                                    </Border>
+
+                                    <!--  VERSE MODE  -->
+                                    <Border
+                                        x:Name="verseModeIndicator"
+                                        Grid.Column="3"
+                                        Margin="2"
+                                        Padding="2"
+                                        Background="{Binding VerseModeBackgroundBrush}"
+                                        BorderBrush="{Binding GuidedHudBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="V"
+                                        ToolTip.Tip="Select Verse mode">
+
+                                        <TextBlock
+                                            x:Name="vsBox"
+                                            FontFamily="Consolas"
+                                            FontSize="18"
+                                            FontWeight="Bold"
+                                            Foreground="{Binding GuidedHudForegroundBrush}"
+                                            Text="{Binding VerseModeText}"
+                                            TextAlignment="Center" />
+                                    </Border>
+
+                                </Grid>
+
+                                <!--  CURRENT REFERENCE + COMMAND BUFFER  -->
+                                <Grid Width="298" Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="190" />
+                                        <ColumnDefinition Width="45" />
+                                        <ColumnDefinition Width="18" />
+                                        <ColumnDefinition Width="45" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!--  BOOK  -->
+                                    <Border
+                                        x:Name="bBorder"
+                                        Grid.Column="0"
+                                        Margin="2"
+                                        Padding="2"
+                                        BorderBrush="{Binding BookReferenceBorderBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="B"
+                                        ToolTip.Tip="Select Book mode">
+
+                                        <TextBlock
+                                            x:Name="guidedBookBox"
+                                            Classes="guidedHudBufferText"
+                                            Foreground="White"
+                                            Text="{Binding GuidedBookText}" />
+                                    </Border>
+
+                                    <!--  CHAPTER  -->
+                                    <Border
+                                        x:Name="cBorder"
+                                        Grid.Column="1"
+                                        Margin="2"
+                                        Padding="2"
+                                        BorderBrush="{Binding ChapterReferenceBorderBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="C"
+                                        ToolTip.Tip="Select Chapter mode">
+
+                                        <TextBlock
+                                            x:Name="guidedChapterBox"
+                                            Classes="guidedHudBufferText"
+                                            Foreground="White"
+                                            Text="{Binding GuidedChapterText}" />
+                                    </Border>
+
+                                    <!--  SEPARATOR  -->
+                                    <Border
+                                        x:Name="sBorder"
+                                        Grid.Column="2"
+                                        Margin="2"
+                                        Padding="2"
+                                        BorderBrush="#20FFFFFF"
+                                        BorderThickness="2"
+                                        CornerRadius="4">
+
+                                        <TextBlock
+                                            x:Name="semiColonBox"
+                                            VerticalAlignment="Center"
+                                            FontFamily="Consolas"
+                                            FontSize="20"
+                                            FontWeight="Bold"
+                                            Foreground="White"
+                                            Text=":"
+                                            TextAlignment="Center" />
+                                    </Border>
+
+                                    <!--  VERSE  -->
+                                    <Border
+                                        x:Name="vBorder"
+                                        Grid.Column="3"
+                                        Margin="2"
+                                        Padding="2"
+                                        BorderBrush="{Binding VerseReferenceBorderBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="V"
+                                        ToolTip.Tip="Select Verse mode">
+
+                                        <TextBlock
+                                            x:Name="guidedVerseBox"
+                                            Classes="guidedHudBufferText"
+                                            Foreground="White"
+                                            Text="{Binding GuidedVerseText}" />
+                                    </Border>
+
+                                </Grid>
+                            </StackPanel>
+                        </Canvas>
+                    </Viewbox>
+                    <!--
+                        This small edit-only hit target is in an unused corner of the HUD region.
+                        It keeps the HUD selectable even while Guided controls are hidden in Classic layout.
+                    -->
+                    <Border
+                        x:Name="guidedHudEditSurface"
+                        Padding="5,2"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Background="#DD071320"
+                        BorderBrush="#FF54C8FF"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        IsHitTestVisible="True"
+                        IsVisible="False">
+                        <TextBlock
+                            FontFamily="Consolas"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            Foreground="White"
+                            Text="HUD" />
+                    </Border>
+                </Grid>
+            </Canvas>
+            <views:TerminalPanel
+                x:Name="AdminTerminalPanel"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                IsVisible="False" />
+        </Grid>
     </Viewbox>
 </Window>

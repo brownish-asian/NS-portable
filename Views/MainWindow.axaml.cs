@@ -12,11 +12,11 @@ namespace navigationshurely.Views;
 public partial class MainWindow : Window
 {
     private HelpWindow? _helpWindow;
-    private TerminalWindow? _terminalWindow;
 
     public MainWindow()
     {
         InitializeComponent();
+        AdminTerminalPanel.CloseAnimationCompleted += OnTerminalPanelCloseAnimationCompleted;
         Closed += MainWindow_Closed;
 
         // Tunnel keyboard input before ListBox (or another focused child) can
@@ -27,10 +27,16 @@ public partial class MainWindow : Window
 
     private void MainWindow_PreviewKeyDown(object? sender, KeyEventArgs e)
     {
+        // The terminal's native TextBox must receive ordinary typing and edit
+        // keys. While the overlay is visible, its own tunnel handler owns
+        // terminal shortcuts and the main Bible command parser stays inactive.
+        if (AdminTerminalPanel.IsVisible)
+            return;
+
         if (DataContext is MainViewModel vm)
             vm.HandleKeyPress(e);
 
-        // The main window owns keyboard input, just like the WPF application.
+        // The main window owns keyboard input while the terminal is closed.
         e.Handled = true;
     }
 
@@ -135,24 +141,16 @@ public partial class MainWindow : Window
 
     private void OnAdminTerminalOpenRequested()
     {
-        if (_terminalWindow is { IsVisible: true } existing)
-        {
-            existing.Activate();
-            existing.FocusCommandLine();
-            return;
-        }
+        AdminTerminalPanel.OpenPanel();
+    }
 
-        _terminalWindow = new TerminalWindow();
-        _terminalWindow.Closed += (_, _) =>
+    private void OnTerminalPanelCloseAnimationCompleted()
+    {
+        if (IsVisible)
         {
-            _terminalWindow = null;
-            if (IsVisible)
-            {
-                Activate();
-                Focus();
-            }
-        };
-        _terminalWindow.Show(this);
+            Activate();
+            Focus();
+        }
     }
 
     private void MainWindow_Closed(object? sender, System.EventArgs e)
@@ -171,7 +169,7 @@ public partial class MainWindow : Window
         _helpWindow?.Close();
         _helpWindow = null;
 
-        _terminalWindow?.Close();
-        _terminalWindow = null;
+        AdminTerminalPanel.CloseAnimationCompleted -= OnTerminalPanelCloseAnimationCompleted;
+        AdminTerminalPanel.ReleaseResources();
     }
 }
