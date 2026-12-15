@@ -19,7 +19,7 @@
     TransparencyBackgroundFallback="#FF2E2E2E"
     TransparencyLevelHint="Transparent"
     WindowDecorations="None"
-    WindowStartupLocation="CenterOwner"
+    WindowStartupLocation="Manual"
     mc:Ignorable="d">
 
     <Border
