@@ -1,0 +1,79 @@
+﻿<Window
+    x:Class="navigationshurely.Views.TerminalWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:terminal="using:navigationshurely.terminal"
+    Title="NavigationShurely Admin Terminal"
+    Width="800"
+    Height="450"
+    MinWidth="800"
+    MinHeight="450"
+    MaxWidth="800"
+    MaxHeight="450"
+    x:DataType="terminal:TerminalViewModel"
+    Background="Transparent"
+    CanResize="False"
+    ShowInTaskbar="False"
+    TransparencyBackgroundFallback="#FF2E2E2E"
+    TransparencyLevelHint="Transparent"
+    WindowDecorations="None"
+    WindowStartupLocation="CenterOwner"
+    mc:Ignorable="d">
+
+    <Border
+        x:Name="TerminalBorder"
+        Background="#FF2E2E2E"
+        BorderBrush="#FF6B6B6A"
+        BorderThickness="4"
+        CornerRadius="15,0,0,15">
+        <Grid RowDefinitions="*,Auto">
+            <ScrollViewer
+                x:Name="TerminalScrollViewer"
+                Grid.Row="0"
+                Padding="30"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Transcript}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Margin="0,0,0,5"
+                                FontFamily="Consolas"
+                                FontSize="16"
+                                Foreground="White"
+                                Text="{Binding}"
+                                TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <Grid
+                Grid.Row="1"
+                Margin="30,0,30,24"
+                ColumnDefinitions="Auto,*">
+                <TextBlock
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    FontFamily="Consolas"
+                    FontSize="20"
+                    Foreground="White"
+                    Text="{Binding Prompt}" />
+                <TextBox
+                    x:Name="CommandInput"
+                    Grid.Column="1"
+                    Padding="0"
+                    VerticalContentAlignment="Center"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CaretBrush="White"
+                    FontFamily="Consolas"
+                    FontSize="20"
+                    Foreground="White"
+                    Text="{Binding InputText, Mode=TwoWay}" />
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

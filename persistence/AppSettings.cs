@@ -29,4 +29,14 @@ public sealed class AppSettings
     // Bookmarks intentionally store coordinates only, never Verse objects or
     // translated text. This matches the current Navigator data model.
     public Dictionary<int, VerseReference> LastMarks { get; set; } = new();
+
+    // Admin verification is tied to the current OS account identity. The
+    // settings file itself lives in the OS user's private configuration folder.
+    // The property name matches the WPF build for straightforward migration.
+    public string AdminVerifiedUserIdentity { get; set; } = string.Empty;
+
+    // Reserved for the later `passwd` / revocation workflow. Only salted hashes
+    // are persisted; plaintext credentials must never enter AppSettings.
+    public string AdminRevocationPasswordHash { get; set; } = string.Empty;
+    public string AdminRevocationPasswordSalt { get; set; } = string.Empty;
 }

@@ -14,6 +14,7 @@ using navigationshurely.list;
 using navigationshurely.normalinput;
 using navigationshurely.normalmodels;
 using navigationshurely.persistence;
+using navigationshurely.security;
 
 namespace navigationshurely.ViewModels;
 
@@ -57,6 +58,9 @@ public partial class MainViewModel : ViewModelBase
 
     private readonly Dictionary<string, Bitmap> _backgroundCache = new();
     private readonly SettingsGuy _settingsGuy;
+    private readonly AppSettings _appSettings;
+    private readonly AdminSecurityService _adminSecurityService;
+    private bool _adminUnlockAcceptedForCurrentCommand;
     private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
     private bool _optionsVisible = true;
 
@@ -270,11 +274,13 @@ public partial class MainViewModel : ViewModelBase
     public event Action? HelpRequested;
     public event Action<string>? CopyTextRequested;
     public event Action? ExitRequested;
+    public event Action? AdminTerminalOpenRequested;
 
     public MainViewModel()
     {
         _settingsGuy = new SettingsGuy();
         AppSettings savedSettings = _settingsGuy.loAd();
+        _appSettings = savedSettings;
 
         _backgroundIndex = FindBackgroundIndex(savedSettings.LastBackgroundAssetName);
         IsClassicLayout = savedSettings.LastPreferredLayout == 1;
@@ -293,6 +299,32 @@ public partial class MainViewModel : ViewModelBase
             savedSettings.LastChapterNumber,
             savedSettings.LastVerseNumber,
             _aliasCatalogue);
+        string currentUserIdentity = CurrentUserIdentityProvider.GetCurrentIdentity();
+        _adminSecurityService = new AdminSecurityService(
+            _appSettings,
+            currentUserIdentity,
+            PersistAdminSecuritySettings);
+
+        // Preserve an existing WPF verification on Windows, but only when its
+        // stored SID exactly matches the current account. The grant is copied
+        // into this build's separate Avalonia settings file; the WPF file stays
+        // untouched. macOS/Linux users establish their own per-user grant.
+        if (string.IsNullOrWhiteSpace(_appSettings.AdminVerifiedUserIdentity) &&
+            LegacyWindowsGrantImporter.TryReadMatchingGrant(
+                currentUserIdentity,
+                out string importedIdentity))
+        {
+            _appSettings.AdminVerifiedUserIdentity = importedIdentity;
+            try
+            {
+                PersistAdminSecuritySettings();
+            }
+            catch (Exception ex)
+            {
+                _appSettings.AdminVerifiedUserIdentity = string.Empty;
+                Debug.WriteLine($"Legacy WPF admin verification could not be migrated: {ex}");
+            }
+        }
         _manager = new Manager(
             _linguist,
             _navigator,
@@ -314,6 +346,7 @@ public partial class MainViewModel : ViewModelBase
 
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
         _linguist.PressEnterVisibilityChanged += OnPressEnterVisibilityChanged;
+        _linguist.AdminSession += HandleAdminSessionRequested;
         _linguist.QuitRequested += () => ExitRequested?.Invoke();
 
         SetBackgroundImage();
@@ -321,6 +354,19 @@ public partial class MainViewModel : ViewModelBase
 
     public void HandleKeyPress(KeyEventArgs e)
     {
+        // Ctrl+T is the cross-platform admin-terminal shortcut. It is reserved
+        // only after this OS account has completed the first-time Bible unlock.
+        // On macOS this intentionally remains Control, not Command, as requested.
+        if (e.Key == Key.T && e.KeyModifiers == KeyModifiers.Control)
+        {
+            if (_adminSecurityService.IsAdminVerifiedForCurrentUser)
+                AdminTerminalOpenRequested?.Invoke();
+
+            // Reserve this chord so an unverified Ctrl+T is ignored rather than
+            // being passed to the Bible command parser as an unknown Ctrl token.
+            return;
+        }
+
         // Translate first, then intercept the resulting character. This is
         // deliberately layout-independent: Avalonia may report different OEM
         // key values on different keyboard layouts even though the typed
@@ -342,6 +388,41 @@ public partial class MainViewModel : ViewModelBase
         HandleInputCharacter(input);
     }
 
+    private void HandleAdminSessionRequested()
+    {
+        bool isAlreadyVerified = _adminSecurityService.IsAdminVerifiedForCurrentUser;
+        bool accepted = isAlreadyVerified;
+
+        // First unlock: exact query is enforced by Linguist; this second half
+        // must match Exodus 28:17 while English KJV is the active translation.
+        if (!accepted && AdminUnlockContextValidator.IsValid(
+            _navigator.CurrentVerse,
+            _database.TranslationNumber()))
+        {
+            try
+            {
+                _adminSecurityService.GrantAdminPrivileges();
+                accepted = _adminSecurityService.IsAdminVerifiedForCurrentUser;
+            }
+            catch (Exception ex)
+            {
+                // Fail closed: a grant that did not reach durable settings is
+                // not accepted. The submitted query is then ordinary search.
+                Debug.WriteLine($"Admin verification could not be persisted: {ex}");
+            }
+        }
+
+        _adminUnlockAcceptedForCurrentCommand = accepted;
+        if (accepted)
+        {
+            // The special query is not a normal search. Restore the navigation
+            // mode that preceded Search Mode before transferring focus to the
+            // terminal, so closing it never leaves the main app in Filter mode.
+            _linguist.ExitSearchMode();
+            AdminTerminalOpenRequested?.Invoke();
+        }
+    }
+
     private void ToggleNavigationHints()
     {
         _optionsVisible = !_optionsVisible;
@@ -351,13 +432,19 @@ public partial class MainViewModel : ViewModelBase
 
     private void HandleInputCharacter(char input)
     {
+        // Linguist raises AdminSession synchronously while submitting the exact
+        // `sudo -i` query. A successful grant consumes that special command;
+        // an unsuccessful first attempt continues through normal Bible search.
+        _adminUnlockAcceptedForCurrentCommand = false;
         EntireCommandStatus status = _linguist.Feed(input);
+        bool adminUnlockAccepted = _adminUnlockAcceptedForCurrentCommand;
+        _adminUnlockAcceptedForCurrentCommand = false;
 
         bool commandWasProcessedByNavigator = false;
         if (status == EntireCommandStatus.Valid)
         {
             Command? command = _linguist.TakeCommand();
-            if (command != null)
+            if (command != null && !adminUnlockAccepted)
             {
                 _navigator.ProcessCommand(command);
                 commandWasProcessedByNavigator = true;
@@ -543,32 +630,11 @@ public partial class MainViewModel : ViewModelBase
     /// </summary>
     public void SaveSettings()
     {
-        Verse currentVerse = _navigator.CurrentVerse;
-        Dictionary<int, VerseReference> marks = _navigator.BookMarks()
-            .ToDictionary(
-                pair => pair.Key,
-                pair => new VerseReference
-                {
-                    BookId = pair.Value.BookId,
-                    Chapter = pair.Value.Chapter,
-                    VerseNumber = pair.Value.VerseNumber
-                });
-
-        AppSettings settings = new()
-        {
-            LastBookNumber = currentVerse.BookId,
-            LastChapterNumber = currentVerse.Chapter,
-            LastVerseNumber = currentVerse.VerseNumber,
-            LastTranslationNumber = _database.TranslationNumber(),
-            LastPreferredLayout = IsClassicLayout ? 1 : 0,
-            LastOptionsHint = _optionsVisible,
-            LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex],
-            LastMarks = marks
-        };
+        UpdateSettingsSnapshot();
 
         try
         {
-            _settingsGuy.saVe(settings);
+            _settingsGuy.saVe(_appSettings);
         }
         catch (Exception ex)
         {
@@ -578,8 +644,38 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+    private void UpdateSettingsSnapshot()
+    {
+        Verse currentVerse = _navigator.CurrentVerse;
+        _appSettings.LastBookNumber = currentVerse.BookId;
+        _appSettings.LastChapterNumber = currentVerse.Chapter;
+        _appSettings.LastVerseNumber = currentVerse.VerseNumber;
+        _appSettings.LastTranslationNumber = _database.TranslationNumber();
+        _appSettings.LastPreferredLayout = IsClassicLayout ? 1 : 0;
+        _appSettings.LastOptionsHint = _optionsVisible;
+        _appSettings.LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex];
+        _appSettings.LastMarks = _navigator.BookMarks()
+            .ToDictionary(
+                pair => pair.Key,
+                pair => new VerseReference
+                {
+                    BookId = pair.Value.BookId,
+                    Chapter = pair.Value.Chapter,
+                    VerseNumber = pair.Value.VerseNumber
+                });
+    }
+
+    // Unlike the ordinary best-effort settings save, security changes must
+    // observe persistence failures so AdminSecurityService can roll back.
+    private void PersistAdminSecuritySettings()
+    {
+        UpdateSettingsSnapshot();
+        _settingsGuy.saVe(_appSettings);
+    }
+
     public void ReleaseResources()
     {
+        _linguist.AdminSession -= HandleAdminSessionRequested;
         foreach (Bitmap bitmap in _backgroundCache.Values)
             bitmap.Dispose();
 

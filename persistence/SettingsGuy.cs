@@ -39,6 +39,8 @@ public sealed class SettingsGuy
             throw new InvalidOperationException("The settings directory could not be resolved.");
 
         Directory.CreateDirectory(folderPath);
+        SetPrivateUnixPermissions(folderPath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         // A unique temporary file avoids collisions if two app instances save
         // at nearly the same time. It is kept beside settings.json so the final
@@ -56,6 +58,8 @@ public sealed class SettingsGuy
                 stream.Flush(flushToDisk: true);
             }
 
+            SetPrivateUnixPermissions(temporaryPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.Move(temporaryPath, filePath, overwrite: true);
         }
         finally
@@ -65,10 +69,38 @@ public sealed class SettingsGuy
         }
     }
 
+    private static void SetPrivateUnixPermissions(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            // Admin verification is local-user state. On POSIX systems, avoid
+            // making the settings snapshot readable by other local accounts.
+            File.SetUnixFileMode(path, mode);
+        }
+        catch (Exception ex)
+        {
+            // Some mounted filesystems do not expose Unix mode bits. The
+            // account-specific identity check still applies in that case.
+            Debug.WriteLine($"Could not restrict settings permissions for '{path}': {ex}");
+        }
+    }
+
     public AppSettings loAd()
     {
         if (!File.Exists(filePath))
             return new AppSettings();
+
+        string? folderPath = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath))
+        {
+            SetPrivateUnixPermissions(folderPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        SetPrivateUnixPermissions(filePath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         try
         {

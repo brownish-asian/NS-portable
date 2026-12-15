@@ -12,6 +12,7 @@ namespace navigationshurely.Views;
 public partial class MainWindow : Window
 {
     private HelpWindow? _helpWindow;
+    private TerminalWindow? _terminalWindow;
 
     public MainWindow()
     {
@@ -97,6 +98,7 @@ public partial class MainWindow : Window
         vm.HelpRequested += OnHelpRequested;
         vm.CopyTextRequested += OnCopyTextRequested;
         vm.ExitRequested += OnExitRequested;
+        vm.AdminTerminalOpenRequested += OnAdminTerminalOpenRequested;
         vm.Introduction();
       }
     }
@@ -131,6 +133,28 @@ public partial class MainWindow : Window
 
     private void OnExitRequested() => Close();
 
+    private void OnAdminTerminalOpenRequested()
+    {
+        if (_terminalWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            existing.FocusCommandLine();
+            return;
+        }
+
+        _terminalWindow = new TerminalWindow();
+        _terminalWindow.Closed += (_, _) =>
+        {
+            _terminalWindow = null;
+            if (IsVisible)
+            {
+                Activate();
+                Focus();
+            }
+        };
+        _terminalWindow.Show(this);
+    }
+
     private void MainWindow_Closed(object? sender, System.EventArgs e)
     {
         if (DataContext is MainViewModel vm)
@@ -139,11 +163,15 @@ public partial class MainWindow : Window
             vm.HelpRequested -= OnHelpRequested;
             vm.CopyTextRequested -= OnCopyTextRequested;
             vm.ExitRequested -= OnExitRequested;
+            vm.AdminTerminalOpenRequested -= OnAdminTerminalOpenRequested;
             vm.SaveSettings();
             vm.ReleaseResources();
         }
 
         _helpWindow?.Close();
         _helpWindow = null;
+
+        _terminalWindow?.Close();
+        _terminalWindow = null;
     }
 }
