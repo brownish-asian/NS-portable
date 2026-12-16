@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Controls;
@@ -6,17 +7,22 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using navigationshurely.data;
 using navigationshurely.ViewModels;
+using navigationshurely.layout;
+using navigationshurely.profiling;
+using navigationshurely.terminal;
 
 namespace navigationshurely.Views;
 
 public partial class MainWindow : Window
 {
     private HelpWindow? _helpWindow;
+    private LayoutManager? _layoutManager;
 
     public MainWindow()
     {
         InitializeComponent();
         AdminTerminalPanel.CloseAnimationCompleted += OnTerminalPanelCloseAnimationCompleted;
+        AdminTerminalPanel.FreeMoveHideCompleted += OnFreeMoveHideCompleted;
         Closed += MainWindow_Closed;
 
         // Tunnel keyboard input before ListBox (or another focused child) can
@@ -32,6 +38,27 @@ public partial class MainWindow : Window
         // terminal shortcuts and the main Bible command parser stays inactive.
         if (AdminTerminalPanel.IsVisible)
             return;
+
+        if (_layoutManager?.IsEnabled == true)
+        {
+            if (e.Key == Key.Q && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                Close();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Escape)
+            {
+                _layoutManager.SetEditMode(false);
+                AdminTerminalPanel.RestoreAfterFreeMove();
+                e.Handled = true;
+                return;
+            }
+            // Freemove owns all application keys until Escape; do not leak them
+            // into the Bible's navigation parser.
+            e.Handled = true;
+            return;
+        }
 
         if (DataContext is MainViewModel vm)
             vm.HandleKeyPress(e);
@@ -105,6 +132,42 @@ public partial class MainWindow : Window
         vm.CopyTextRequested += OnCopyTextRequested;
         vm.ExitRequested += OnExitRequested;
         vm.AdminTerminalOpenRequested += OnAdminTerminalOpenRequested;
+        vm.ProfileChanged += OnProfileChanged;
+        _layoutManager = new LayoutManager(
+            MainCanvas,
+            new Dictionary<UserInterface, Control>
+            {
+                [UserInterface.TitleBox] = TitleBox,
+                [UserInterface.TranslationBox] = TranslationBox,
+                [UserInterface.VerseBox] = VerseBox,
+                [UserInterface.ModeBox] = ModeBox,
+                [UserInterface.RightList] = rightListBorder,
+                [UserInterface.FrequencyBox] = frequencyBox,
+                [UserInterface.AliasBox] = aliasBox,
+                [UserInterface.BottomList] = bottomListBorder,
+                [UserInterface.GuidedSearchBox] = searchBorder,
+                [UserInterface.BufferBox] = BufferBoxBorder,
+                [UserInterface.GuidedHud] = guidedHudRegion
+            },
+            new Dictionary<ResizeHandle, Border>
+            {
+                [ResizeHandle.NorthWest] = gripNorthWest,
+                [ResizeHandle.North] = gripNorth,
+                [ResizeHandle.NorthEast] = gripNorthEast,
+                [ResizeHandle.East] = gripEast,
+                [ResizeHandle.SouthEast] = gripSouthEast,
+                [ResizeHandle.South] = gripSouth,
+                [ResizeHandle.SouthWest] = gripSouthWest,
+                [ResizeHandle.West] = gripWest
+            },
+            vm.GetLayoutConfig,
+            layoutSelectionOutline,
+            layoutEditorStatus,
+            vm.SaveProfiles,
+            vm.SetLayoutEditing,
+            (width, height) => { vm.VerseWidth = width; vm.VerseHeight = height; },
+            guidedHudEditSurface);
+        _layoutManager.ApplyProfile();
         vm.Introduction();
       }
     }
@@ -141,7 +204,19 @@ public partial class MainWindow : Window
 
     private void OnAdminTerminalOpenRequested()
     {
-        AdminTerminalPanel.OpenPanel();
+        if (DataContext is MainViewModel vm)
+            AdminTerminalPanel.OpenPanel(vm.CreateTerminalViewModel());
+    }
+
+    private void OnFreeMoveHideCompleted()
+    {
+        _layoutManager?.SetEditMode(true);
+        Focus();
+    }
+
+    private void OnProfileChanged()
+    {
+        _layoutManager?.RefreshProfile();
     }
 
     private void OnTerminalPanelCloseAnimationCompleted()
@@ -162,6 +237,7 @@ public partial class MainWindow : Window
             vm.CopyTextRequested -= OnCopyTextRequested;
             vm.ExitRequested -= OnExitRequested;
             vm.AdminTerminalOpenRequested -= OnAdminTerminalOpenRequested;
+            vm.ProfileChanged -= OnProfileChanged;
             vm.SaveSettings();
             vm.ReleaseResources();
         }
@@ -170,6 +246,7 @@ public partial class MainWindow : Window
         _helpWindow = null;
 
         AdminTerminalPanel.CloseAnimationCompleted -= OnTerminalPanelCloseAnimationCompleted;
+        AdminTerminalPanel.FreeMoveHideCompleted -= OnFreeMoveHideCompleted;
         AdminTerminalPanel.ReleaseResources();
     }
 }

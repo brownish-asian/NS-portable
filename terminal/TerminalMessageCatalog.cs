@@ -2,22 +2,16 @@ using System;
 
 namespace navigationshurely.terminal;
 
-/// <summary>
-/// Shared terminal messages. The neofetch text is intentionally identical to
-/// the WPF terminal, including its original recovery instructions.
-/// </summary>
+/// <summary>Startup text shared by a fresh terminal session and `neofetch`.</summary>
 public static class TerminalMessageCatalog
 {
     public static string NeofetchMessage => string.Join(
         Environment.NewLine,
         "Welcome to the NavigationShurely Admin Terminal.",
         "Please note that using this terminal may break the app.",
-        "",
-        "If the app crashes, press Windows Key + R, enter:",
-        "%localappdata%\\navigationshurely",
-        "Then delete settings.json to restore a clean default settings file.",
-        "",
-        "Use / rather than \\ in virtual terminal directory paths.",
+        "This shell uses a simulated filesystem; it cannot browse or alter your real files.",
+        "Profile snapshots are stored in the app's per-user configuration directory.",
+        "Use / rather than \\ in virtual terminal paths.",
         "",
         @" /\_/\",
         "( o.o )",

@@ -1,4 +1,4 @@
-<UserControl
+﻿<UserControl
     x:Class="navigationshurely.Views.TerminalPanel"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -18,8 +18,8 @@
 
     <Border
         x:Name="TerminalBorder"
-        Background="#FF2E2E2E"
-        BorderBrush="#FF6B6B6A"
+        Background="{Binding TerminalBackground}"
+        BorderBrush="{Binding TerminalBorder}"
         BorderThickness="4"
         CornerRadius="15,0,0,15">
         <Grid RowDefinitions="*,Auto">
@@ -28,7 +28,7 @@
                 Grid.Row="0"
                 Padding="30"
                 HorizontalScrollBarVisibility="Disabled"
-                VerticalScrollBarVisibility="Disabled">
+                VerticalScrollBarVisibility="Hidden">
                 <ItemsControl ItemsSource="{Binding Transcript}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -36,7 +36,7 @@
                                 Margin="0,0,0,5"
                                 FontFamily="Consolas"
                                 FontSize="16"
-                                Foreground="White"
+                                Foreground="{Binding $parent[ItemsControl].DataContext.TerminalForeground}"
                                 Text="{Binding}"
                                 TextWrapping="Wrap" />
                         </DataTemplate>
@@ -53,19 +53,20 @@
                     VerticalAlignment="Center"
                     FontFamily="Consolas"
                     FontSize="20"
-                    Foreground="White"
-                    Text="{Binding Prompt}" />
+                    Foreground="{Binding TerminalAccent}"
+                    Text="{Binding InputPrompt}" />
                 <TextBox
                     x:Name="CommandInput"
                     Grid.Column="1"
                     Padding="0"
                     VerticalContentAlignment="Center"
-                    Background="Transparent"
+                    Background="{Binding InputBackground}"
                     BorderThickness="0"
-                    CaretBrush="White"
+                    CaretBrush="{Binding InputCaret}"
                     FontFamily="Consolas"
                     FontSize="20"
-                    Foreground="White"
+                    Foreground="{Binding InputForeground}"
+                    PasswordChar="{Binding InputPasswordChar}"
                     Text="{Binding InputText, Mode=TwoWay}" />
             </Grid>
         </Grid>

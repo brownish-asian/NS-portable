@@ -30,8 +30,11 @@ public partial class TerminalPanel : UserControl
     private bool _needsNewSession = true;
     private int _animationVersion;
 
-    /// <summary>Raised after the closing animation has hidden the panel.</summary>
+    /// <summary>Raised after a normal terminal close animation completes.</summary>
     public event Action? CloseAnimationCompleted;
+
+    /// <summary>Raised after the terminal has slid away to hand input to freemove.</summary>
+    public event Action? FreeMoveHideCompleted;
 
     public TerminalPanel()
     {
@@ -43,14 +46,19 @@ public partial class TerminalPanel : UserControl
         AddHandler(KeyDownEvent, TerminalPanel_KeyDown, RoutingStrategies.Tunnel);
     }
 
-    /// <summary>Shows the panel and slides it into the application from the right.</summary>
-    public void OpenPanel()
+    /// <summary>Shows a fresh terminal session and slides it in from the right.</summary>
+    public void OpenPanel(TerminalViewModel viewModel)
     {
         if (_isClosing)
         {
-            // Reverse an in-progress close without allowing the old animation
-            // to hide the panel after this new opening transition has started.
+            // Reverse an in-progress transition. A normal exit starts a fresh
+            // session; a freemove hand-off keeps its existing one.
             _isClosing = false;
+            if (_needsNewSession || _viewModel is null)
+            {
+                StartNewSession(viewModel);
+                _needsNewSession = false;
+            }
             int animationVersion = ++_animationVersion;
             FocusCommandLine();
             _ = AnimateOpenAsync(_slideTransform.X, animationVersion);
@@ -63,9 +71,9 @@ public partial class TerminalPanel : UserControl
             return;
         }
 
-        if (_needsNewSession)
+        if (_needsNewSession || _viewModel is null)
         {
-            StartNewSession();
+            StartNewSession(viewModel);
             _needsNewSession = false;
         }
 
@@ -86,9 +94,12 @@ public partial class TerminalPanel : UserControl
         if (_viewModel is not null)
         {
             _viewModel.ExitRequested -= BeginAnimatedClose;
+            _viewModel.FreeMoveRequested -= BeginFreeMoveHide;
             _viewModel.Transcript.CollectionChanged -= Transcript_CollectionChanged;
+            _viewModel.Dispose();
             _viewModel = null;
         }
+        DataContext = null;
     }
 
     public void FocusCommandLine()
@@ -100,16 +111,19 @@ public partial class TerminalPanel : UserControl
         CommandInput.CaretIndex = CommandInput.Text?.Length ?? 0;
     }
 
-    private void StartNewSession()
+    private void StartNewSession(TerminalViewModel viewModel)
     {
         if (_viewModel is not null)
         {
             _viewModel.ExitRequested -= BeginAnimatedClose;
+            _viewModel.FreeMoveRequested -= BeginFreeMoveHide;
             _viewModel.Transcript.CollectionChanged -= Transcript_CollectionChanged;
+            _viewModel.Dispose();
         }
 
-        _viewModel = new TerminalViewModel();
+        _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _viewModel.ExitRequested += BeginAnimatedClose;
+        _viewModel.FreeMoveRequested += BeginFreeMoveHide;
         _viewModel.Transcript.CollectionChanged += Transcript_CollectionChanged;
         DataContext = _viewModel;
     }
@@ -134,13 +148,10 @@ public partial class TerminalPanel : UserControl
 
     private void TerminalPanel_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (!IsVisible || _viewModel is null)
+        if (!IsVisible || _isClosing || _viewModel is null)
             return;
 
-        if (_inputHandler.HandleKeyDown(
-            e,
-            _viewModel.SubmitCurrentInput,
-            _viewModel.ClearInput))
+        if (_inputHandler.HandleKeyDown(e, CommandInput, _viewModel))
         {
             e.Handled = true;
         }
@@ -152,6 +163,7 @@ public partial class TerminalPanel : UserControl
             return;
 
         _isClosing = true;
+        _needsNewSession = true;
         int animationVersion = ++_animationVersion;
         await AnimateSlideAsync(_slideTransform.X, CloseEndOffset, animationVersion);
 
@@ -161,7 +173,45 @@ public partial class TerminalPanel : UserControl
         IsVisible = false;
         _isClosing = false;
         _needsNewSession = true;
+        if (_viewModel is not null)
+        {
+            _viewModel.ExitRequested -= BeginAnimatedClose;
+            _viewModel.FreeMoveRequested -= BeginFreeMoveHide;
+            _viewModel.Transcript.CollectionChanged -= Transcript_CollectionChanged;
+            _viewModel.Dispose();
+            _viewModel = null;
+        }
+        DataContext = null;
         CloseAnimationCompleted?.Invoke();
+    }
+
+    private async void BeginFreeMoveHide()
+    {
+        if (_isClosing || !IsVisible || _viewModel is null)
+            return;
+
+        _isClosing = true;
+        int animationVersion = ++_animationVersion;
+        await AnimateSlideAsync(_slideTransform.X, CloseEndOffset, animationVersion);
+        if (animationVersion != _animationVersion || !_isClosing)
+            return;
+
+        IsVisible = false;
+        _isClosing = false;
+        // Keep the same VM, transcript and history alive. Escape restores this
+        // exact terminal session instead of silently starting a fresh one.
+        FreeMoveHideCompleted?.Invoke();
+    }
+
+    public void RestoreAfterFreeMove()
+    {
+        if (_viewModel is null || IsVisible)
+            return;
+        _isClosing = false;
+        IsVisible = true;
+        _slideTransform.X = OpenStartOffset;
+        int animationVersion = ++_animationVersion;
+        _ = AnimateOpenAsync(OpenStartOffset, animationVersion);
     }
 
     private async Task AnimateSlideAsync(double from, double to, int animationVersion)

@@ -44,7 +44,7 @@
                     FontFamily="Consolas"
                     FontSize="14"
                     FontWeight="SemiBold"
-                    Foreground="#F1F5F9"
+                    Foreground="{Binding $parent[Window].DataContext.RightListForegroundBrush}"
                     LineHeight="19"
                     Text="{Binding}"
                     TextAlignment="Center"
@@ -69,7 +69,7 @@
                             FontFamily="Consolas"
                             FontSize="13"
                             FontWeight="Bold"
-                            Foreground="#FFEEFF36"
+                            Foreground="{Binding $parent[Window].DataContext.RightListAccentBrush}"
                             Text="{Binding KeyText}"
                             TextAlignment="Center" />
                     </Border>
@@ -78,7 +78,7 @@
                         VerticalAlignment="Center"
                         FontFamily="Consolas"
                         FontSize="10"
-                        Foreground="#F1F5F9"
+                        Foreground="{Binding $parent[Window].DataContext.RightListForegroundBrush}"
                         Text="{Binding VerseText}"
                         TextWrapping="Wrap" />
                 </Grid>
@@ -93,13 +93,13 @@
                         FontFamily="Consolas"
                         FontSize="15"
                         FontWeight="Bold"
-                        Foreground="#FFEEFF36"
+                        Foreground="{Binding $parent[Window].DataContext.RightListAccentBrush}"
                         Text="{Binding BookAlias}"
                         TextAlignment="Center" />
                     <TextBlock
                         FontFamily="Consolas"
                         FontSize="10"
-                        Foreground="#F1F5F9"
+                        Foreground="{Binding $parent[Window].DataContext.RightListForegroundBrush}"
                         Text="{Binding ProperBookName}"
                         TextAlignment="Center"
                         TextWrapping="Wrap" />
@@ -120,7 +120,7 @@
                         TextAlignment="Center">
                         <TextBlock.Styles>
                             <Style Selector="TextBlock">
-                                <Setter Property="Foreground" Value="#FFEEFF36" />
+                                <Setter Property="Foreground" Value="{Binding $parent[Window].DataContext.RightListAccentBrush}" />
                             </Style>
                             <Style Selector="TextBlock.fast">
                                 <Setter Property="Foreground" Value="#55C8D0" />
@@ -130,7 +130,7 @@
                     <TextBlock
                         FontFamily="Consolas"
                         FontSize="10"
-                        Foreground="#F1F5F9"
+                        Foreground="{Binding $parent[Window].DataContext.RightListForegroundBrush}"
                         Text="{Binding Quantity}"
                         TextAlignment="Center" />
                 </StackPanel>
@@ -145,13 +145,13 @@
                         FontFamily="Consolas"
                         FontSize="15"
                         FontWeight="Bold"
-                        Foreground="#FFEEFF36"
+                        Foreground="{Binding $parent[Window].DataContext.RightListAccentBrush}"
                         Text="{Binding Alias}"
                         TextAlignment="Center" />
                     <TextBlock
                         FontFamily="Consolas"
                         FontSize="10"
-                        Foreground="#F1F5F9"
+                        Foreground="{Binding $parent[Window].DataContext.RightListForegroundBrush}"
                         Text="{Binding VerseTitle}"
                         TextAlignment="Center"
                         TextWrapping="Wrap" />
@@ -175,7 +175,7 @@
                     FontFamily="Consolas"
                     FontSize="14"
                     FontWeight="SemiBold"
-                    Foreground="#F1F5F9"
+                    Foreground="{Binding $parent[Window].DataContext.BottomListForegroundBrush}"
                     Text="{Binding}"
                     TextAlignment="Center"
                     TextWrapping="NoWrap" />
@@ -198,13 +198,13 @@
                         FontFamily="Consolas"
                         FontSize="13"
                         FontWeight="Bold"
-                        Foreground="#FFEEFF36"
+                        Foreground="{Binding $parent[Window].DataContext.BottomListAccentBrush}"
                         Text="{Binding Shortcut}" />
                     <TextBlock
                         VerticalAlignment="Center"
                         FontFamily="Consolas"
                         FontSize="13"
-                        Foreground="#F1F5F9"
+                        Foreground="{Binding $parent[Window].DataContext.BottomListForegroundBrush}"
                         Text="{Binding Meaning}" />
                 </StackPanel>
             </Border>
@@ -262,6 +262,7 @@
                     FontSize="70"
                     FontWeight="Bold"
                     Foreground="White"
+                    IsVisible="{Binding TitleBoxIsVisible}"
                     Text="{Binding TitleText}"
                     TextAlignment="Left"
                     TextTrimming="None"
@@ -275,6 +276,7 @@
                     FontStyle="Italic"
                     FontWeight="Bold"
                     Foreground="Yellow"
+                    IsVisible="{Binding TranslationBoxIsVisible}"
                     Text="{Binding TranslationText}"
                     TextAlignment="Left"
                     TextWrapping="Wrap" />
@@ -288,36 +290,37 @@
                     FontSize="{Binding VerseSize}"
                     FontWeight="Bold"
                     Foreground="White"
+                    IsVisible="{Binding VerseBoxIsVisible}"
                     Text="{Binding VerseText}"
                     TextAlignment="Center"
                     TextWrapping="Wrap" />
 
                 <TextBlock
                     x:Name="ModeBox"
-                    Canvas.Right="30"
-                    Canvas.Bottom="80"
+                    Canvas.Left="1580"
+                    Canvas.Top="980"
                     FontSize="30"
                     FontWeight="Bold"
                     Foreground="White"
-                    IsVisible="{Binding ClassicUiIsVisible}"
+                    IsVisible="{Binding ModeBoxIsVisible}"
                     Text="{Binding ModeText}" />
                 <Border
                     x:Name="rightListBorder"
                     Canvas.Left="1830"
                     Canvas.Top="173"
-                    MaxWidth="90"
-                    MaxHeight="700"
+                    MaxWidth="1920"
+                    MaxHeight="1080"
                     Padding="2"
-                    Background="Transparent"
+                    Background="{Binding RightListBackgroundBrush}"
                     BorderBrush="{Binding RightListBorderBrush}"
                     BorderThickness="1"
                     ClipToBounds="True"
                     CornerRadius="4"
-                    IsVisible="{Binding RightListIsVisible}">
+                    IsVisible="{Binding RightListSurfaceIsVisible}">
                     <ListBox
                         x:Name="rightList"
-                        MaxWidth="354"
-                        MaxHeight="694"
+                        MaxWidth="1920"
+                        MaxHeight="1080"
                         Padding="0"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Top"
@@ -346,14 +349,14 @@
                 <!--  Search result count mirrors the WPF frequency indicator.  -->
                 <TextBlock
                     x:Name="frequencyBox"
-                    Canvas.Right="30"
-                    Canvas.Bottom="180"
+                    Canvas.Left="1650"
+                    Canvas.Top="900"
                     Width="240"
                     FontFamily="Consolas"
                     FontSize="17"
                     FontWeight="Bold"
                     Foreground="#FF9FCBDF"
-                    IsVisible="{Binding SearchSummaryIsVisible}"
+                    IsVisible="{Binding FrequencyBoxIsVisible}"
                     Text="{Binding SearchSummaryText}"
                     TextAlignment="Right"
                     TextWrapping="Wrap" />
@@ -361,14 +364,14 @@
                 <!--  Current verse alias, matching the WPF reference position and style.  -->
                 <TextBlock
                     x:Name="aliasBox"
-                    Canvas.Left="0"
-                    Canvas.Top="1030"
+                    Canvas.Left="100"
+                    Canvas.Top="1050"
                     Width="1920"
                     FontFamily="Consolas"
                     FontSize="17"
                     FontWeight="Bold"
                     Foreground="#FF54C8FF"
-                    IsVisible="{Binding GlobalUiVisible}"
+                    IsVisible="{Binding AliasBoxIsVisible}"
                     Text="{Binding AliasText}"
                     TextAlignment="Center"
                     TextWrapping="Wrap" />
@@ -384,19 +387,19 @@
                     Canvas.Top="946"
                     Height="58"
                     MinWidth="160"
-                    MaxWidth="1500"
+                    MaxWidth="1920"
                     Padding="2"
-                    Background="Transparent"
+                    Background="{Binding BottomListBackgroundBrush}"
                     BorderBrush="{Binding BottomListBorderBrush}"
                     BorderThickness="2"
                     ClipToBounds="True"
                     CornerRadius="4"
-                    IsVisible="{Binding BottomListIsVisible}">
+                    IsVisible="{Binding BottomListSurfaceIsVisible}">
                     <ListBox
                         x:Name="bottomList"
                         MinHeight="40"
-                        MaxWidth="1494"
-                        MaxHeight="52"
+                        MaxWidth="1920"
+                        MaxHeight="1080"
                         Padding="0"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"
@@ -446,7 +449,7 @@
                     BorderThickness="1"
                     ClipToBounds="True"
                     CornerRadius="6"
-                    IsVisible="{Binding GuidedSearchPanelIsVisible}"
+                    IsVisible="{Binding GuidedSearchSurfaceIsVisible}"
                     ZIndex="5">
                     <Grid VerticalAlignment="Center" ColumnDefinitions="Auto,*">
                         <TextBlock
@@ -488,13 +491,14 @@
 
                 <Border
                     x:Name="BufferBoxBorder"
-                    Canvas.Right="30"
-                    Canvas.Bottom="50"
+                    Canvas.Left="1580"
+                    Canvas.Top="980"
                     Padding="2"
+                    Background="{Binding BufferBoxBackgroundBrush}"
                     BorderBrush="{Binding BufferBoxBorderBrush}"
                     BorderThickness="2"
                     CornerRadius="4"
-                    IsVisible="{Binding ClassicUiIsVisible}">
+                    IsVisible="{Binding BufferBoxIsVisible}">
                     <TextBlock
                         x:Name="BufferBox"
                         Classes.incomplete="{Binding IsIncomplete}"
@@ -503,7 +507,7 @@
                         Classes.validSubtle="{Binding IsValidSubtle}"
                         FontSize="20"
                         FontWeight="Bold"
-                        Foreground="Black"
+                        Foreground="{Binding BufferBoxForegroundBrush}"
                         Text="{Binding BufferText}">
                         <TextBlock.Styles>
                             <!--  Default: Color.FromRgb(197, 206, 216)  -->
@@ -557,7 +561,8 @@
                     Canvas.Top="972"
                     Width="480"
                     Height="108"
-                    IsVisible="{Binding GuidedHudIsVisible}">
+                    Background="{Binding GuidedHudBackgroundBrush}"
+                    IsVisible="{Binding GuidedHudSurfaceIsVisible}">
                     <Viewbox Stretch="Fill">
                         <Canvas
                             x:Name="HudCanvas"
@@ -811,6 +816,110 @@
                             Text="HUD" />
                     </Border>
                 </Grid>
+                <Border
+                    x:Name="layoutSelectionOutline"
+                    Width="1"
+                    Height="1"
+                    Background="#1200C8FF"
+                    BorderBrush="#FF54C8FF"
+                    BorderThickness="2"
+                    IsHitTestVisible="False"
+                    IsVisible="False"
+                    ZIndex="90" />
+                <!--  Eight editor grips; the LayoutManager positions them in canvas coordinates.  -->
+                <Border
+                    x:Name="gripNorthWest"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripNorth"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripNorthEast"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripEast"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripSouthEast"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripSouth"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripSouthWest"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <Border
+                    x:Name="gripWest"
+                    Width="12"
+                    Height="12"
+                    Background="#FF54C8FF"
+                    BorderBrush="#FF071320"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    IsVisible="False"
+                    ZIndex="100" />
+                <TextBlock
+                    x:Name="layoutEditorStatus"
+                    Canvas.Left="20"
+                    Canvas.Top="20"
+                    Padding="10,6"
+                    Background="#DD071320"
+                    FontFamily="Consolas"
+                    FontSize="17"
+                    FontWeight="Bold"
+                    Foreground="#FF54C8FF"
+                    IsHitTestVisible="False"
+                    IsVisible="False"
+                    Text="FREEMOVE" />
             </Canvas>
             <views:TerminalPanel
                 x:Name="AdminTerminalPanel"

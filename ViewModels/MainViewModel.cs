@@ -14,6 +14,8 @@ using navigationshurely.list;
 using navigationshurely.normalinput;
 using navigationshurely.normalmodels;
 using navigationshurely.persistence;
+using navigationshurely.profiling;
+using navigationshurely.terminal;
 using navigationshurely.security;
 
 namespace navigationshurely.ViewModels;
@@ -74,6 +76,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly Navigator _navigator;
     private readonly Linguist _linguist;
     private readonly Manager _manager;
+    private readonly ProfileManager _profileManager;
 
     [ObservableProperty]
     private string _titleText = "";
@@ -102,8 +105,12 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsGuidedLayout))]
     [NotifyPropertyChangedFor(nameof(GuidedHudIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedHudSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(ClassicUiIsVisible))]
+    [NotifyPropertyChangedFor(nameof(ModeBoxIsVisible))]
+    [NotifyPropertyChangedFor(nameof(BufferBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _isClassicLayout = false;
 
@@ -113,6 +120,22 @@ public partial class MainViewModel : ViewModelBase
     public bool GuidedSearchPanelIsVisible => IsGuidedLayout && GlobalUiVisible && SearchUiRequestedVisible;
     public bool HintBoxTwoIsVisible => ClassicUiIsVisible && !SearchUiRequestedVisible;
     public bool SemicolonCommandIsVisible => GuidedHudIsVisible && _linguist.getState() == State.S;
+
+    // Profile visibility is layered over the app's live mode/search visibility.
+    // The profile never forces a search list or HUD on when its owning feature is idle.
+    public bool TitleBoxIsVisible => IsLayoutEditing || IsProfileVisible(UserInterface.TitleBox);
+    public bool TranslationBoxIsVisible => IsLayoutEditing || IsProfileVisible(UserInterface.TranslationBox);
+    public bool VerseBoxIsVisible => IsLayoutEditing || IsProfileVisible(UserInterface.VerseBox);
+    public bool ModeBoxIsVisible => IsLayoutEditing || (ClassicUiIsVisible && IsProfileVisible(UserInterface.ModeBox));
+    public bool RightListSurfaceIsVisible => IsLayoutEditing || (RightListIsVisible && IsProfileVisible(UserInterface.RightList));
+    public bool FrequencyBoxIsVisible => IsLayoutEditing || (SearchSummaryIsVisible && IsProfileVisible(UserInterface.FrequencyBox));
+    public bool AliasBoxIsVisible => IsLayoutEditing || (GlobalUiVisible && IsProfileVisible(UserInterface.AliasBox));
+    public bool BottomListSurfaceIsVisible => IsLayoutEditing || (BottomListIsVisible && IsProfileVisible(UserInterface.BottomList));
+    public bool GuidedSearchSurfaceIsVisible => IsLayoutEditing || (GuidedSearchPanelIsVisible && IsProfileVisible(UserInterface.GuidedSearchBox));
+    public bool BufferBoxIsVisible => IsLayoutEditing || (ClassicUiIsVisible && IsProfileVisible(UserInterface.BufferBox));
+    public bool GuidedHudSurfaceIsVisible => IsLayoutEditing || (GuidedHudIsVisible && IsProfileVisible(UserInterface.GuidedHud));
+
+    private bool IsProfileVisible(UserInterface control) => _profileManager.CurrentProfile.GetControlConfig(control).IsVisible;
 
     [ObservableProperty]
     private double _verseSize = 90;
@@ -130,12 +153,14 @@ public partial class MainViewModel : ViewModelBase
     private ObservableCollection<object?> _rightList = new ObservableCollection<object?>();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RightListSurfaceIsVisible))]
     private bool _rightListIsVisible;
 
     [ObservableProperty]
     private ObservableCollection<object?> _bottomList = new ObservableCollection<object?>();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BottomListSurfaceIsVisible))]
     private bool _bottomListIsVisible;
 
     [ObservableProperty]
@@ -149,6 +174,38 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     private IBrush _bottomListBorderBrush = NormalBottomListBorderBrush;
+
+    [ObservableProperty]
+    private IBrush _rightListBackgroundBrush = Brushes.Transparent;
+
+    [ObservableProperty]
+    private IBrush _rightListForegroundBrush = Brushes.White;
+
+    [ObservableProperty]
+    private IBrush _rightListAccentBrush = new SolidColorBrush(Color.Parse("#FFEEFF36"));
+
+    [ObservableProperty]
+    private IBrush _bottomListBackgroundBrush = Brushes.Transparent;
+
+    [ObservableProperty]
+    private IBrush _bottomListForegroundBrush = Brushes.White;
+
+    [ObservableProperty]
+    private IBrush _bottomListAccentBrush = new SolidColorBrush(Color.Parse("#FFEEFF36"));
+
+    [ObservableProperty]
+    private IBrush _bufferBoxBackgroundBrush = Brushes.Transparent;
+
+    [ObservableProperty]
+    private IBrush _bufferBoxForegroundBrush = Brushes.Black;
+
+    [ObservableProperty]
+    private IBrush _bufferBoxAccentBrush = new SolidColorBrush(Color.Parse("#FFE5B94F"));
+
+    private IBrush _rightListDefaultBorderBrush = NormalRightListBorderBrush;
+    private IBrush _bottomListDefaultBorderBrush = NormalBottomListBorderBrush;
+    private IBrush _bufferBoxDefaultBorderBrush = NormalBufferBorderBrush;
+    private IBrush _guidedSearchDefaultBorderBrush = HudSearchBorder;
 
     // Guided HUD palette and parser-driven fills. These mirror the WPF
     // profile's factory colours; the geometry itself is intentionally fixed
@@ -229,6 +286,7 @@ public partial class MainViewModel : ViewModelBase
     private string _searchSummaryText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FrequencyBoxIsVisible))]
     private bool _searchSummaryIsVisible;
 
     [ObservableProperty]
@@ -241,14 +299,23 @@ public partial class MainViewModel : ViewModelBase
     private string _hintTextTwo = "[space];e to toggle UI";
 
     [ObservableProperty]
+    private bool _isLayoutEditing;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GuidedHudIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedHudSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(ClassicUiIsVisible))]
+    [NotifyPropertyChangedFor(nameof(ModeBoxIsVisible))]
+    [NotifyPropertyChangedFor(nameof(BufferBoxIsVisible))]
+    [NotifyPropertyChangedFor(nameof(AliasBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _globalUiVisible = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
+    [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _searchUiRequestedVisible;
 
@@ -275,12 +342,18 @@ public partial class MainViewModel : ViewModelBase
     public event Action<string>? CopyTextRequested;
     public event Action? ExitRequested;
     public event Action? AdminTerminalOpenRequested;
+    public event Action? ProfileChanged;
 
     public MainViewModel()
     {
         _settingsGuy = new SettingsGuy();
         AppSettings savedSettings = _settingsGuy.loAd();
         _appSettings = savedSettings;
+
+        // Terminal storage is independent of Bible preferences. The profile store
+        // owns its own atomic snapshot so shell files cannot corrupt settings.json.
+        _profileManager = new ProfileManager(new Librarian("home"));
+        _profileManager.Librarian.ProfileChanged += OnTerminalProfileChanged;
 
         _backgroundIndex = FindBackgroundIndex(savedSettings.LastBackgroundAssetName);
         IsClassicLayout = savedSettings.LastPreferredLayout == 1;
@@ -349,7 +422,105 @@ public partial class MainViewModel : ViewModelBase
         _linguist.AdminSession += HandleAdminSessionRequested;
         _linguist.QuitRequested += () => ExitRequested?.Invoke();
 
+        RefreshProfileBrushes();
+        UpdateSearchVisualState();
         SetBackgroundImage();
+    }
+
+    public TerminalViewModel CreateTerminalViewModel() => new(_profileManager, _adminSecurityService);
+
+    public Config GetLayoutConfig(UserInterface control) =>
+        _profileManager.CurrentProfile.GetControlConfig(control);
+
+    public void SetLayoutEditing(bool editing)
+    {
+        if (IsLayoutEditing == editing) return;
+        IsLayoutEditing = editing;
+        OnPropertyChanged(nameof(TitleBoxIsVisible));
+        OnPropertyChanged(nameof(TranslationBoxIsVisible));
+        OnPropertyChanged(nameof(VerseBoxIsVisible));
+        OnPropertyChanged(nameof(ModeBoxIsVisible));
+        OnPropertyChanged(nameof(RightListSurfaceIsVisible));
+        OnPropertyChanged(nameof(FrequencyBoxIsVisible));
+        OnPropertyChanged(nameof(AliasBoxIsVisible));
+        OnPropertyChanged(nameof(BottomListSurfaceIsVisible));
+        OnPropertyChanged(nameof(GuidedSearchSurfaceIsVisible));
+        OnPropertyChanged(nameof(BufferBoxIsVisible));
+        OnPropertyChanged(nameof(GuidedHudSurfaceIsVisible));
+    }
+
+    public void SaveProfiles()
+    {
+        try { _profileManager.Save(); }
+        catch (Exception ex) { Debug.WriteLine($"Terminal profiles could not be saved: {ex}"); }
+    }
+
+    private void OnTerminalProfileChanged(Profile profile)
+    {
+        RefreshProfileBrushes();
+        UpdateSearchVisualState();
+        OnPropertyChanged(nameof(TitleBoxIsVisible));
+        OnPropertyChanged(nameof(TranslationBoxIsVisible));
+        OnPropertyChanged(nameof(VerseBoxIsVisible));
+        OnPropertyChanged(nameof(ModeBoxIsVisible));
+        OnPropertyChanged(nameof(RightListSurfaceIsVisible));
+        OnPropertyChanged(nameof(FrequencyBoxIsVisible));
+        OnPropertyChanged(nameof(AliasBoxIsVisible));
+        OnPropertyChanged(nameof(BottomListSurfaceIsVisible));
+        OnPropertyChanged(nameof(GuidedSearchSurfaceIsVisible));
+        OnPropertyChanged(nameof(BufferBoxIsVisible));
+        OnPropertyChanged(nameof(GuidedHudSurfaceIsVisible));
+        ProfileChanged?.Invoke();
+        SaveProfiles();
+    }
+
+    private void RefreshProfileBrushes()
+    {
+        Profile profile = _profileManager.CurrentProfile;
+        Config right = profile.GetControlConfig(UserInterface.RightList);
+        Config bottom = profile.GetControlConfig(UserInterface.BottomList);
+        Config buffer = profile.GetControlConfig(UserInterface.BufferBox);
+        Config hud = profile.GetControlConfig(UserInterface.GuidedHud);
+        Config search = profile.GetControlConfig(UserInterface.GuidedSearchBox);
+
+        RightListBackgroundBrush = ParseProfileBrush(right.Background, Brushes.Transparent);
+        RightListForegroundBrush = ParseProfileBrush(right.Foreground, Brushes.White);
+        RightListAccentBrush = ParseProfileBrush(right.Accent, RightListAccentBrush);
+        _rightListDefaultBorderBrush = ParseProfileBrush(right.BorderBrush, NormalRightListBorderBrush);
+        RightListBorderBrush = _rightListDefaultBorderBrush;
+
+        BottomListBackgroundBrush = ParseProfileBrush(bottom.Background, Brushes.Transparent);
+        BottomListForegroundBrush = ParseProfileBrush(bottom.Foreground, Brushes.White);
+        BottomListAccentBrush = ParseProfileBrush(bottom.Accent, BottomListAccentBrush);
+        _bottomListDefaultBorderBrush = ParseProfileBrush(bottom.BorderBrush, NormalBottomListBorderBrush);
+        BottomListBorderBrush = _bottomListDefaultBorderBrush;
+
+        BufferBoxBackgroundBrush = ParseProfileBrush(buffer.Background, Brushes.Transparent);
+        BufferBoxForegroundBrush = ParseProfileBrush(buffer.Foreground, Brushes.Black);
+        BufferBoxAccentBrush = ParseProfileBrush(buffer.Accent, BufferBoxAccentBrush);
+        _bufferBoxDefaultBorderBrush = ParseProfileBrush(buffer.BorderBrush, NormalBufferBorderBrush);
+        BufferBoxBorderBrush = _bufferBoxDefaultBorderBrush;
+
+        GuidedHudBackgroundBrush = ParseProfileBrush(hud.Background, HudBackground);
+        GuidedHudBorderBrush = ParseProfileBrush(hud.BorderBrush, HudBorder);
+        GuidedHudAccentBrush = ParseProfileBrush(hud.Accent, HudAccent);
+        GuidedHudForegroundBrush = ParseProfileBrush(hud.Foreground, HudForeground);
+        BookModeBackgroundBrush = GuidedHudBackgroundBrush;
+        ChapterModeBackgroundBrush = GuidedHudBackgroundBrush;
+        VerseModeBackgroundBrush = GuidedHudBackgroundBrush;
+        SemicolonCommandBackgroundBrush = GuidedHudBackgroundBrush;
+
+        GuidedSearchBackgroundBrush = ParseProfileBrush(search.Background, HudSearchBackground);
+        GuidedSearchForegroundBrush = ParseProfileBrush(search.Foreground, HudSearchForeground);
+        GuidedSearchAccentBrush = ParseProfileBrush(search.Accent, HudSearchAccent);
+        _guidedSearchDefaultBorderBrush = ParseProfileBrush(search.BorderBrush, HudSearchBorder);
+        GuidedSearchBorderBrush = _guidedSearchDefaultBorderBrush;
+    }
+
+    private static IBrush ParseProfileBrush(string value, IBrush fallback)
+    {
+        try { return Brush.Parse(value); }
+        catch { return fallback; }
     }
 
     public void HandleKeyPress(KeyEventArgs e)
@@ -631,6 +802,7 @@ public partial class MainViewModel : ViewModelBase
     public void SaveSettings()
     {
         UpdateSettingsSnapshot();
+        SaveProfiles();
 
         try
         {
@@ -676,6 +848,7 @@ public partial class MainViewModel : ViewModelBase
     public void ReleaseResources()
     {
         _linguist.AdminSession -= HandleAdminSessionRequested;
+        _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
         foreach (Bitmap bitmap in _backgroundCache.Values)
             bitmap.Dispose();
 
@@ -745,10 +918,10 @@ public partial class MainViewModel : ViewModelBase
 
     private void UpdateSearchVisualState()
     {
-        BufferBoxBorderBrush = NormalBufferBorderBrush;
-        RightListBorderBrush = NormalRightListBorderBrush;
-        BottomListBorderBrush = NormalBottomListBorderBrush;
-        GuidedSearchBorderBrush = HudSearchBorder;
+        BufferBoxBorderBrush = _bufferBoxDefaultBorderBrush;
+        RightListBorderBrush = _rightListDefaultBorderBrush;
+        BottomListBorderBrush = _bottomListDefaultBorderBrush;
+        GuidedSearchBorderBrush = _guidedSearchDefaultBorderBrush;
 
         if (!GlobalUiVisible || !SearchUiRequestedVisible)
             return;
@@ -761,30 +934,30 @@ public partial class MainViewModel : ViewModelBase
                 {
                     // WPF Classic identifies the command buffer with the
                     // BufferBox accent; Guided identifies its Search panel.
-                    BufferBoxBorderBrush = ClassicBufferAccentBrush;
+                    BufferBoxBorderBrush = BufferBoxAccentBrush;
                 }
                 else
                 {
-                    GuidedSearchBorderBrush = HudSearchAccent;
+                    GuidedSearchBorderBrush = GuidedSearchAccentBrush;
                 }
                 break;
 
             case State.Filter:
                 if (BottomListIsVisible && BottomList.Count > 0)
-                    BottomListBorderBrush = SearchListAccentBrush;
+                    BottomListBorderBrush = BottomListAccentBrush;
                 else if (!IsClassicLayout)
-                    GuidedSearchBorderBrush = HudSearchAccent;
+                    GuidedSearchBorderBrush = GuidedSearchAccentBrush;
                 break;
 
             case State.Choice:
                 if (_linguist.SearchResultsAvailable &&
                     RightListIsVisible && RightList.Count > 0)
                 {
-                    RightListBorderBrush = SearchListAccentBrush;
+                    RightListBorderBrush = RightListAccentBrush;
                 }
                 else if (!IsClassicLayout)
                 {
-                    GuidedSearchBorderBrush = HudSearchAccent;
+                    GuidedSearchBorderBrush = GuidedSearchAccentBrush;
                 }
                 break;
         }
@@ -814,10 +987,10 @@ public partial class MainViewModel : ViewModelBase
         bool inSearch = currentState is State.Query or State.Filter or State.Choice;
         if (inSearch)
         {
-            BookModeBackgroundBrush = HudBackground;
-            ChapterModeBackgroundBrush = HudBackground;
-            VerseModeBackgroundBrush = HudBackground;
-            SemicolonCommandBackgroundBrush = HudBackground;
+            BookModeBackgroundBrush = GuidedHudBackgroundBrush;
+            ChapterModeBackgroundBrush = GuidedHudBackgroundBrush;
+            VerseModeBackgroundBrush = GuidedHudBackgroundBrush;
+            SemicolonCommandBackgroundBrush = GuidedHudBackgroundBrush;
             BookReferenceBorderBrush = HudNormalReferenceBorder;
             ChapterReferenceBorderBrush = HudNormalReferenceBorder;
             VerseReferenceBorderBrush = HudNormalReferenceBorder;
@@ -825,10 +998,10 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-        BookModeBackgroundBrush = currentState == State.B ? GuidedCommandBackgroundBrush : HudBackground;
-        ChapterModeBackgroundBrush = currentState == State.C ? GuidedCommandBackgroundBrush : HudBackground;
-        VerseModeBackgroundBrush = currentState == State.V ? GuidedCommandBackgroundBrush : HudBackground;
-        SemicolonCommandBackgroundBrush = currentState == State.S ? GuidedCommandBackgroundBrush : HudBackground;
+        BookModeBackgroundBrush = currentState == State.B ? GuidedCommandBackgroundBrush : GuidedHudBackgroundBrush;
+        ChapterModeBackgroundBrush = currentState == State.C ? GuidedCommandBackgroundBrush : GuidedHudBackgroundBrush;
+        VerseModeBackgroundBrush = currentState == State.V ? GuidedCommandBackgroundBrush : GuidedHudBackgroundBrush;
+        SemicolonCommandBackgroundBrush = currentState == State.S ? GuidedCommandBackgroundBrush : GuidedHudBackgroundBrush;
 
         BookReferenceBorderBrush = currentState == State.B ? HudAccent : HudNormalReferenceBorder;
         ChapterReferenceBorderBrush = currentState == State.C ? HudAccent : HudNormalReferenceBorder;
