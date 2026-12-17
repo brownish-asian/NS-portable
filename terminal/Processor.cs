@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using navigationshurely.admininput;
 using navigationshurely.layout;
@@ -22,6 +24,10 @@ public sealed class Processor
     public event Action? ClearTerminal;
     public event Action? FreeMoveRequested;
     public event Action<string>? AdminSecurityCommandRequested;
+    public event Action<string, string>? VimRequested;
+    public event Action<string, bool>? ImagePickRequested;
+    public event Action<string>? ImagePasteRequested;
+    public event Action<string>? SetBackgroundRequested;
 
     public Processor(Librarian librarian, Func<string>? historyProvider = null)
     {
@@ -156,8 +162,254 @@ public sealed class Processor
                 _stopProcessing = true;
                 FreeMoveRequested?.Invoke();
                 return "Entering free-move layout editor...";
+            case "vim": return ExecuteVim(args);
+            case "design": return ExecuteDesign(args);
             default: return $"{command}: command not found.";
         }
+    }
+
+    private string ExecuteVim(List<string> args)
+    {
+        if (args.Count != 1)
+            return "Usage: vim [filename]";
+        if (!_librarian.TryOpenForEditing(args[0], out string content, out string error))
+            return error;
+        if (VimRequested is null)
+            return "vim: editor interface is unavailable.";
+        VimRequested.Invoke(args[0], content);
+        return string.Empty;
+    }
+
+    private string ExecuteDesign(List<string> args)
+    {
+        if (args.Count == 0)
+            return "Usage: design image ... | set <image-name> <property> <value>";
+
+        if (args[0].Equals("image", StringComparison.OrdinalIgnoreCase))
+            return ExecuteDesignImage(args.Skip(1).ToList());
+        if (args[0].Equals("set", StringComparison.OrdinalIgnoreCase))
+            return ExecuteDesignSet(args.Skip(1).ToList());
+
+        return "Usage: design image ... | set <image-name> <property> <value>";
+    }
+
+    private string ExecuteDesignSet(List<string> args)
+    {
+        if (args.Count != 3)
+            return "Usage: design set <image-name> <property> <value>";
+
+        ImageDesign? image = _librarian.CurrentProfile.FindImageDesign(args[0]);
+        if (image is null)
+            return $"design: '{args[0]}' is not an imported image.";
+
+        string property = args[1].ToLowerInvariant();
+        string value = args[2];
+        try
+        {
+            switch (property)
+            {
+                case "x": case "left": image.Left = ParseDesignDouble(value, property); break;
+                case "y": case "top": image.Top = ParseDesignDouble(value, property); break;
+                case "width":
+                    image.Width = ParseDesignDouble(value, property);
+                    if (image.Width <= 0) throw new ArgumentOutOfRangeException(property, "Width must be greater than zero.");
+                    break;
+                case "height":
+                    image.Height = ParseDesignDouble(value, property);
+                    if (image.Height <= 0) throw new ArgumentOutOfRangeException(property, "Height must be greater than zero.");
+                    break;
+                case "z": case "zindex":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int zIndex))
+                        throw new FormatException("zindex must be a whole number.");
+                    image.ZIndex = zIndex;
+                    break;
+                case "opacity":
+                    image.Opacity = ParseDesignDouble(value, property);
+                    if (image.Opacity is < 0 or > 1) throw new ArgumentOutOfRangeException(property, "Opacity must be between 0 and 1.");
+                    break;
+                case "cycle":
+                    if (!TryParseBoolean(value, out bool cycle)) throw new FormatException("Use 'on' or 'off' for cycle.");
+                    image.IncludeInBackgroundCycle = cycle;
+                    break;
+                default:
+                    return "design set: properties for images are x, y, width, height, zindex, opacity and cycle.";
+            }
+
+            _librarian.NotifyProfileChanged();
+            return $"design: {image.Name}.{property} updated.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+        {
+            return $"design: {ex.Message}";
+        }
+    }
+
+    private static double ParseDesignDouble(string value, string property)
+    {
+        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || !double.IsFinite(parsed))
+            throw new FormatException($"{property} must be a finite number.");
+        return parsed;
+    }
+
+    private string ExecuteDesignImage(List<string> args)
+    {
+        if (args.Count == 0)
+            return "Usage: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick ...";
+
+        string action = args[0].ToLowerInvariant();
+        Profile profile = _librarian.CurrentProfile;
+        switch (action)
+        {
+            case "list":
+                if (args.Count != 1) return "Usage: design image list";
+                if (profile.ImageDesigns.Count == 0) return "No imported images in this profile.";
+                return string.Join(Environment.NewLine, profile.ImageDesigns
+                    .OrderBy(image => image.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(image => $"{image.Name}  {(image.IncludeInBackgroundCycle ? "cycle:on" : "cycle:off")}  {image.ImagePath}"));
+
+            case "import":
+            case "add":
+                if (args.Count != 3) return "Usage: design image import <name> <image-file-path>";
+                return ImportImageDesign(args[1], args[2]);
+
+            case "pick":
+                if (args.Count != 2) return "Usage: design image pick <name>";
+                if (ValidateImageDesignName(profile, args[1]) is string pickError) return pickError;
+                if (ImagePickRequested is null) return "design image: file picker is unavailable.";
+                ImagePickRequested.Invoke(args[1], false);
+                return string.Empty;
+
+            case "paste":
+                if (args.Count != 2) return "Usage: design image paste <name>";
+                if (ValidateImageDesignName(profile, args[1]) is string pasteError) return pasteError;
+                if (ImagePasteRequested is null) return "design image: clipboard import is unavailable.";
+                ImagePasteRequested.Invoke(args[1]);
+                return string.Empty;
+
+            case "cycle":
+                if (args.Count != 3 || !TryParseBoolean(args[2], out bool include))
+                    return "Usage: design image cycle <name> <on|off>";
+                ImageDesign? cycleImage = profile.FindImageDesign(args[1]);
+                if (cycleImage is null) return $"design image: '{args[1]}' is not an imported image.";
+                cycleImage.IncludeInBackgroundCycle = include;
+                _librarian.NotifyProfileChanged();
+                return $"design image: '{cycleImage.Name}' background-cycle inclusion {(include ? "enabled" : "disabled")}.";
+
+            case "background":
+                if (args.Count != 2) return "Usage: design image background <name>";
+                ImageDesign? background = profile.FindImageDesign(args[1]);
+                if (background is null || string.IsNullOrWhiteSpace(background.ImagePath) || !File.Exists(background.ImagePath))
+                    return $"design image: '{args[1]}' is not a usable imported image.";
+                if (SetBackgroundRequested is null) return "design image: background selection is unavailable.";
+                try
+                {
+                    SetBackgroundRequested.Invoke(background.ImagePath);
+                    return $"design image: '{background.Name}' is now the application background.";
+                }
+                catch (Exception ex) { return $"design image: could not set the background: {ex.Message}"; }
+
+            case "remove":
+                if (args.Count != 2) return "Usage: design image remove <name>";
+                if (!profile.RemoveImageDesign(args[1], out ImageDesign? removed))
+                    return $"design image: '{args[1]}' is not an imported image.";
+                ImageAssetStore.DeleteIfUnused(removed!.ImagePath, _librarian.Children.OfType<Profile>());
+                _librarian.NotifyProfileChanged();
+                return $"design image: removed '{removed.Name}'.";
+
+            case "background-import":
+                if (args.Count != 2) return "Usage: design image background-import <image-file-path>";
+                return ImportBackgroundImage(args[1]);
+
+            case "background-pick":
+                if (args.Count != 1) return "Usage: design image background-pick";
+                if (ImagePickRequested is null) return "design image: file picker is unavailable.";
+                ImagePickRequested.Invoke(profile.Name + "_background", true);
+                return string.Empty;
+
+            default:
+                return "Usage: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick ...";
+        }
+    }
+
+    public string ImportImageDesign(string name, string sourcePath)
+    {
+        Profile profile = _librarian.CurrentProfile;
+        string? validationError = ValidateImageDesignName(profile, name);
+        if (validationError is not null) return validationError;
+
+        string? importedPath = null;
+        try
+        {
+            ImageDesign? existing = profile.FindImageDesign(name);
+            string oldPath = existing?.ImagePath ?? string.Empty;
+            bool wasSelectedBackground = existing is not null &&
+                string.Equals(profile.BackgroundImagePath, oldPath, StringComparison.OrdinalIgnoreCase);
+
+            importedPath = ImageAssetStore.ImportFile(sourcePath, name);
+            profile.SetImageDesign(name, importedPath);
+            if (wasSelectedBackground)
+                SetBackgroundRequested?.Invoke(importedPath);
+            ImageAssetStore.DeleteIfUnused(oldPath, _librarian.Children.OfType<Profile>());
+            _librarian.NotifyProfileChanged();
+            return existing is null
+                ? $"design image: imported '{name}'. Use 'design image background {name}' to select it."
+                : $"design image: updated '{name}'.";
+        }
+        catch (Exception ex)
+        {
+            if (importedPath is not null)
+                ImageAssetStore.DeleteIfUnused(importedPath, _librarian.Children.OfType<Profile>());
+            return $"design image: {ex.Message}";
+        }
+    }
+
+    public string ImportBackgroundImage(string sourcePath)
+    {
+        Profile profile = _librarian.CurrentProfile;
+        string? importedPath = null;
+        try
+        {
+            importedPath = ImageAssetStore.ImportFile(sourcePath, profile.Name + "_background");
+            if (SetBackgroundRequested is null)
+            {
+                ImageAssetStore.DeleteIfUnused(importedPath, _librarian.Children.OfType<Profile>());
+                return "design image: background selection is unavailable.";
+            }
+            SetBackgroundRequested.Invoke(importedPath);
+            ImageAssetStore.CleanupUnusedAssets(_librarian.Children.OfType<Profile>());
+            return "design image: imported and selected as profile background. No image design created.";
+        }
+        catch (Exception ex)
+        {
+            if (importedPath is not null)
+                ImageAssetStore.DeleteIfUnused(importedPath, _librarian.Children.OfType<Profile>());
+            return $"design image: background import failed: {ex.Message}";
+        }
+    }
+
+    private static string? ValidateImageDesignName(Profile profile, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "design image: an image name is required.";
+        try { Data.ValidateName(name); }
+        catch (ArgumentException ex) { return $"design image: {ex.Message}"; }
+        ImageDesign? existing = profile.FindImageDesign(name);
+        if (existing is not null) return null; // Existing image designs can be replaced.
+        bool occupied = profile.Children.Any(item =>
+            string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.Title, name, StringComparison.OrdinalIgnoreCase));
+        return occupied ? $"design image: '{name}' is already used by another profile item." : null;
+    }
+
+    private static bool TryParseBoolean(string value, out bool result)
+    {
+        if (value.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+            value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1")
+        { result = true; return true; }
+        if (value.Equals("off", StringComparison.OrdinalIgnoreCase) ||
+            value.Equals("false", StringComparison.OrdinalIgnoreCase) || value == "0")
+        { result = false; return true; }
+        result = false;
+        return false;
     }
 
     private string Ls(List<string> args)
@@ -439,6 +691,8 @@ public sealed class Processor
             "Files: touch, cat, echo, rm [-rf], cp [-r], mv, stat, basename, dirname, grep, head, tail, wc",
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
+            "Editor: vim <filename> (Normal / Insert / :command modes)",
+            "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick; design set <name> <property> <value>",
             "Use quotes around arguments containing spaces. Use ; to chain commands and > or >> to redirect output.");
     }
 
@@ -464,6 +718,8 @@ public sealed class Processor
             "cd" => "cd [directory]\nChanges the virtual working directory. cd or cd ~ enters the active profile.",
             "ls" => "ls [-al] [path]\nLists virtual directory entries. -a includes dotfiles; -l shows type and content size.",
             "echo" => "echo [text ...]\nWrites its arguments to the terminal. Combine with > or >> to create/overwrite or append to a virtual file.",
+            "vim" => "vim <filename>\nOpens a virtual file in the Vim-style editor. Use i to insert, Esc for Normal mode, :w to save, :q to quit, and :wq to save and quit. New files are created on :w.",
+            "design" => "design image list\nLists imported image assets. import <name> <path> imports from a path; pick <name> opens the native file picker; paste <name> imports an image/file/path from the clipboard; cycle <name> on|off controls background cycling; background <name> selects it; remove <name> removes the profile reference; background-import <path> imports and selects a wallpaper; background-pick opens the file picker for a wallpaper.\ndesign set <name> <property> <value> changes image position/size/order: x, y, width, height, zindex, opacity, cycle.",
             _ => $"No manual entry for '{args[0]}'."
         };
     }

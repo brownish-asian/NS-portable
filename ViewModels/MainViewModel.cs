@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -432,6 +433,9 @@ public partial class MainViewModel : ViewModelBase
     public Config GetLayoutConfig(UserInterface control) =>
         _profileManager.CurrentProfile.GetControlConfig(control);
 
+    public IReadOnlyList<ImageDesign> CurrentImageDesigns =>
+        _profileManager.CurrentProfile.ImageDesigns;
+
     public void SetLayoutEditing(bool editing)
     {
         if (IsLayoutEditing == editing) return;
@@ -457,6 +461,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnTerminalProfileChanged(Profile profile)
     {
+        SetBackgroundImage();
         RefreshProfileBrushes();
         UpdateSearchVisualState();
         OnPropertyChanged(nameof(TitleBoxIsVisible));
@@ -730,25 +735,90 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnChangeBackgroundPlease(Direct direction)
     {
+        Profile profile = _profileManager.CurrentProfile;
+        var choices = new List<string>(BackgroundAssetNames.Select(name => "builtin:" + name));
+        choices.AddRange(profile.ImageDesigns
+            .Where(image => image.IncludeInBackgroundCycle && File.Exists(image.ImagePath))
+            .Select(image => image.ImagePath));
+
+        if (choices.Count == 0) return;
+        string current = profile.BackgroundImagePath;
+        int currentIndex = choices.FindIndex(choice =>
+            string.Equals(choice, current, StringComparison.OrdinalIgnoreCase));
+        if (currentIndex < 0)
+            currentIndex = choices.FindIndex(choice => string.Equals(
+                choice, "builtin:" + BackgroundAssetNames[_backgroundIndex], StringComparison.OrdinalIgnoreCase));
+        if (currentIndex < 0) currentIndex = 0;
+
         int offset = direction == Direct.Up ? 1 : -1;
-        _backgroundIndex = (_backgroundIndex + offset + BackgroundAssetNames.Length)
-            % BackgroundAssetNames.Length;
-        SetBackgroundImage();
+        int nextIndex = (currentIndex + offset + choices.Count) % choices.Count;
+        ApplyBackgroundChoice(choices[nextIndex], persist: true);
     }
 
+    /// <summary>Loads the background stored on the active profile, falling back to the last built-in choice.</summary>
     private void SetBackgroundImage()
     {
-        string assetName = BackgroundAssetNames[_backgroundIndex];
+        string choice = _profileManager.CurrentProfile.BackgroundImagePath;
+        if (string.IsNullOrWhiteSpace(choice))
+            choice = "builtin:" + BackgroundAssetNames[_backgroundIndex];
 
-        if (!_backgroundCache.TryGetValue(assetName, out Bitmap? bitmap))
+        try
         {
-            Uri assetUri = new($"avares://navigationshurely/Assets/{assetName}");
-            using var stream = AssetLoader.Open(assetUri);
-            bitmap = new Bitmap(stream);
-            _backgroundCache.Add(assetName, bitmap);
+            ApplyBackgroundChoice(choice, persist: false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Profile background could not be loaded: {ex}");
+            ApplyBackgroundChoice("builtin:" + BackgroundAssetNames[_backgroundIndex], persist: false);
+        }
+    }
+
+    private void ApplyBackgroundChoice(string choice, bool persist)
+    {
+        Profile profile = _profileManager.CurrentProfile;
+        if (choice.StartsWith("builtin:", StringComparison.OrdinalIgnoreCase))
+        {
+            string assetName = choice["builtin:".Length..];
+            int index = FindBackgroundIndex(assetName);
+            assetName = BackgroundAssetNames[index];
+            if (!_backgroundCache.TryGetValue(assetName, out Bitmap? bitmap))
+            {
+                Uri assetUri = new($"avares://navigationshurely/Assets/{assetName}");
+                using var stream = AssetLoader.Open(assetUri);
+                bitmap = new Bitmap(stream);
+                _backgroundCache.Add(assetName, bitmap);
+            }
+            BackgroundImage = bitmap;
+            _backgroundIndex = index;
+            profile.BackgroundImagePath = "builtin:" + assetName;
+        }
+        else
+        {
+            string fullPath = Path.GetFullPath(choice);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("The selected profile background no longer exists.", fullPath);
+            if (!ImageAssetStore.IsImageFile(fullPath))
+                throw new InvalidDataException("The selected profile background is not a supported image file.");
+
+            if (!_backgroundCache.TryGetValue(fullPath, out Bitmap? bitmap))
+            {
+                bitmap = new Bitmap(fullPath);
+                _backgroundCache.Add(fullPath, bitmap);
+            }
+            BackgroundImage = bitmap;
+            profile.BackgroundImagePath = fullPath;
         }
 
-        BackgroundImage = bitmap;
+        if (persist)
+            _profileManager.Save();
+    }
+
+    /// <summary>Called by the terminal's design-image command after it imports or selects a background.</summary>
+    public void SelectTerminalBackground(string imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath))
+            throw new ArgumentException("An image path is required.", nameof(imagePath));
+        ApplyBackgroundChoice(Path.GetFullPath(imagePath), persist: true);
     }
 
     private static int FindBackgroundIndex(string? assetName)

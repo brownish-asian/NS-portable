@@ -144,6 +144,44 @@ public sealed class Librarian : StorageFacility
         catch (Exception ex) { return $"touch: {ex.Message}"; }
     }
 
+    public bool TryOpenForEditing(string path, out string content, out string error)
+    {
+        content = string.Empty;
+        error = string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            error = "vim: missing filename.";
+            return false;
+        }
+
+        if (TryResolve(path, out Data? item, out _))
+        {
+            if (item is StorageFacility)
+            {
+                error = $"vim: '{path}' is a directory.";
+                return false;
+            }
+            if (item is TextFile file) { content = file.Content; return true; }
+            if (item is Config config) { content = config.Info; return true; }
+            error = $"vim: '{path}' is not an editable file.";
+            return false;
+        }
+
+        if (!TryResolveParent(path, out StorageFacility? parent, out string name, out string parentError))
+        {
+            error = $"vim: {parentError}";
+            return false;
+        }
+        if (parent!.GetData(name) is not null)
+        {
+            error = $"vim: '{path}' cannot be opened for editing.";
+            return false;
+        }
+
+        // New files are only created when the user writes with :w.
+        return true;
+    }
+
     public bool TryReadFile(string path, out string content, out string error)
     {
         content = string.Empty; error = string.Empty;
@@ -215,7 +253,22 @@ public sealed class Librarian : StorageFacility
         switch (source)
         {
             case Profile profile:
-                var copyProfile = new Profile(newName, false);
+                var copyProfile = new Profile(newName, false)
+                {
+                    BackgroundImagePath = profile.BackgroundImagePath
+                };
+                foreach (ImageDesign image in profile.ImageDesigns)
+                {
+                    copyProfile.SetImageDesign(image.Name, image.ImagePath);
+                    ImageDesign clonedImage = copyProfile.FindImageDesign(image.Name)!;
+                    clonedImage.IncludeInBackgroundCycle = image.IncludeInBackgroundCycle;
+                    clonedImage.Left = image.Left;
+                    clonedImage.Top = image.Top;
+                    clonedImage.Width = image.Width;
+                    clonedImage.Height = image.Height;
+                    clonedImage.Opacity = image.Opacity;
+                    clonedImage.ZIndex = image.ZIndex;
+                }
                 foreach (Data child in profile.Children) copyProfile.AddData(CloneData(child, GetStorageKey(child)));
                 return copyProfile;
             case StorageFacility dir:
@@ -380,6 +433,19 @@ public sealed class Librarian : StorageFacility
         {
             case Profile profile:
                 result.Kind = "profile";
+                result.ProfileBackgroundImagePath = profile.BackgroundImagePath;
+                result.ImageDesigns = profile.ImageDesigns.Select(image => new ImageDesignSnapshot
+                {
+                    Name = image.Name,
+                    ImagePath = image.ImagePath,
+                    IncludeInBackgroundCycle = image.IncludeInBackgroundCycle,
+                    Left = image.Left,
+                    Top = image.Top,
+                    Width = image.Width,
+                    Height = image.Height,
+                    Opacity = image.Opacity,
+                    ZIndex = image.ZIndex
+                }).ToList();
                 foreach (Data child in profile.Children) result.Children.Add(CreateSnapshot(child));
                 break;
             case StorageFacility dir:
@@ -411,6 +477,24 @@ public sealed class Librarian : StorageFacility
     private static StorageFacility RestoreDirectory(FileSystemEntrySnapshot entry, bool profile)
     {
         StorageFacility directory = profile ? new Profile(entry.Name, false) : new StorageFacility(entry.Name);
+        if (directory is Profile restoredProfile)
+        {
+            restoredProfile.BackgroundImagePath = entry.ProfileBackgroundImagePath ?? string.Empty;
+            foreach (ImageDesignSnapshot image in entry.ImageDesigns ?? new())
+            {
+                if (string.IsNullOrWhiteSpace(image.Name) || string.IsNullOrWhiteSpace(image.ImagePath))
+                    continue;
+                restoredProfile.SetImageDesign(image.Name, image.ImagePath);
+                ImageDesign restoredImage = restoredProfile.FindImageDesign(image.Name)!;
+                restoredImage.IncludeInBackgroundCycle = image.IncludeInBackgroundCycle;
+                restoredImage.Left = image.Left;
+                restoredImage.Top = image.Top;
+                restoredImage.Width = image.Width;
+                restoredImage.Height = image.Height;
+                restoredImage.Opacity = image.Opacity;
+                restoredImage.ZIndex = image.ZIndex;
+            }
+        }
         foreach (FileSystemEntrySnapshot child in entry.Children ?? new()) directory.AddData(RestoreEntry(child));
         return directory;
     }

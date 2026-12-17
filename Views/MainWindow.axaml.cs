@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using navigationshurely.data;
 using navigationshurely.ViewModels;
@@ -17,12 +21,15 @@ public partial class MainWindow : Window
 {
     private HelpWindow? _helpWindow;
     private LayoutManager? _layoutManager;
+    private readonly List<Image> _renderedProfileImages = new();
+    private readonly Dictionary<string, Bitmap> _profileImageCache = new(StringComparer.OrdinalIgnoreCase);
 
     public MainWindow()
     {
         InitializeComponent();
         AdminTerminalPanel.CloseAnimationCompleted += OnTerminalPanelCloseAnimationCompleted;
         AdminTerminalPanel.FreeMoveHideCompleted += OnFreeMoveHideCompleted;
+        AdminTerminalPanel.BackgroundImageRequested += OnTerminalBackgroundImageRequested;
         Closed += MainWindow_Closed;
 
         // Tunnel keyboard input before ListBox (or another focused child) can
@@ -33,8 +40,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_PreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        // The terminal's native TextBox must receive ordinary typing and edit
-        // keys. While the overlay is visible, its own tunnel handler owns
+        // The terminal panel owns ordinary typing and edit keys. While the
+        // overlay is visible, its own tunnel handler owns
         // terminal shortcuts and the main Bible command parser stays inactive.
         if (AdminTerminalPanel.IsVisible)
             return;
@@ -168,6 +175,7 @@ public partial class MainWindow : Window
             (width, height) => { vm.VerseWidth = width; vm.VerseHeight = height; },
             guidedHudEditSurface);
         _layoutManager.ApplyProfile();
+        RefreshProfileImageOverlays(vm);
         vm.Introduction();
       }
     }
@@ -208,6 +216,12 @@ public partial class MainWindow : Window
             AdminTerminalPanel.OpenPanel(vm.CreateTerminalViewModel());
     }
 
+    private void OnTerminalBackgroundImageRequested(string imagePath)
+    {
+        if (DataContext is MainViewModel vm)
+            vm.SelectTerminalBackground(imagePath);
+    }
+
     private void OnFreeMoveHideCompleted()
     {
         _layoutManager?.SetEditMode(true);
@@ -217,6 +231,50 @@ public partial class MainWindow : Window
     private void OnProfileChanged()
     {
         _layoutManager?.RefreshProfile();
+        if (DataContext is MainViewModel vm)
+            RefreshProfileImageOverlays(vm);
+    }
+
+    private void RefreshProfileImageOverlays(MainViewModel viewModel)
+    {
+        foreach (Image oldImage in _renderedProfileImages)
+            MainCanvas.Children.Remove(oldImage);
+        _renderedProfileImages.Clear();
+
+        foreach (ImageDesign design in viewModel.CurrentImageDesigns.OrderBy(item => item.ZIndex))
+        {
+            if (string.IsNullOrWhiteSpace(design.ImagePath) || !File.Exists(design.ImagePath))
+                continue;
+
+            try
+            {
+                string fullPath = Path.GetFullPath(design.ImagePath);
+                if (!_profileImageCache.TryGetValue(fullPath, out Bitmap? bitmap))
+                {
+                    bitmap = new Bitmap(fullPath);
+                    _profileImageCache.Add(fullPath, bitmap);
+                }
+
+                var image = new Image
+                {
+                    Source = bitmap,
+                    Width = Math.Clamp(design.Width, 1, 20000),
+                    Height = Math.Clamp(design.Height, 1, 20000),
+                    Opacity = Math.Clamp(design.Opacity, 0, 1),
+                    Stretch = Stretch.UniformToFill,
+                    IsHitTestVisible = false
+                };
+                Canvas.SetLeft(image, design.Left);
+                Canvas.SetTop(image, design.Top);
+                image.ZIndex = design.ZIndex;
+                MainCanvas.Children.Add(image);
+                _renderedProfileImages.Add(image);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not render profile image '{design.Name}': {ex}");
+            }
+        }
     }
 
     private void OnTerminalPanelCloseAnimationCompleted()
@@ -230,6 +288,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, System.EventArgs e)
     {
+        AdminTerminalPanel.BackgroundImageRequested -= OnTerminalBackgroundImageRequested;
         if (DataContext is MainViewModel vm)
         {
             vm.SearchSelectionChanged -= OnSearchSelectionChanged;

@@ -44,30 +44,140 @@
                 </ItemsControl>
             </ScrollViewer>
 
-            <Grid
+            <ScrollViewer
+                x:Name="CommandInputDisplay"
                 Grid.Row="1"
-                Margin="30,0,30,24"
-                ColumnDefinitions="Auto,*">
-                <TextBlock
-                    Grid.Column="0"
+                MinHeight="56"
+                Margin="0,0,0,24"
+                Padding="30,0,30,0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Bottom"
+                Background="Transparent"
+                Focusable="True"
+                HorizontalScrollBarVisibility="Auto"
+                VerticalScrollBarVisibility="Disabled">
+                <StackPanel
                     VerticalAlignment="Center"
-                    FontFamily="Consolas"
-                    FontSize="20"
-                    Foreground="{Binding TerminalAccent}"
-                    Text="{Binding InputPrompt}" />
+                    Orientation="Horizontal"
+                    Spacing="0">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="20"
+                        Foreground="{Binding InputForeground}"
+                        Text="{Binding InputPrompt}" />
+                    <TextBlock
+                        x:Name="InputBeforeCaret"
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="20"
+                        Foreground="{Binding InputForeground}"
+                        Text="{Binding InputTextBeforeCursor}" />
+                    <Border
+                        x:Name="InputCaretVisual"
+                        Width="2"
+                        Height="25"
+                        MinWidth="2"
+                        VerticalAlignment="Center"
+                        Background="{Binding InputCaret}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontFamily="Consolas"
+                        FontSize="20"
+                        Foreground="{Binding InputForeground}"
+                        Text="{Binding InputTextAfterCursor}" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!--
+                The editor is an Avalonia-native rendering surface backed by
+                the platform-neutral VimEditorSession model.
+            -->
+            <Grid
+                x:Name="VimLayout"
+                Grid.Row="0"
+                Grid.RowSpan="2"
+                Panel.ZIndex="10"
+                Background="#FF1E1E1E"
+                IsVisible="False"
+                RowDefinitions="Auto,*,Auto,Auto">
+                <Border
+                    Grid.Row="0"
+                    Padding="15,10"
+                    Background="#FF292929">
+                    <TextBlock
+                        x:Name="VimFileTitle"
+                        FontFamily="Consolas"
+                        FontSize="15"
+                        FontWeight="Bold"
+                        Foreground="#FFEEEEEE"
+                        TextTrimming="CharacterEllipsis" />
+                </Border>
                 <TextBox
-                    x:Name="CommandInput"
-                    Grid.Column="1"
-                    Padding="0"
-                    VerticalContentAlignment="Center"
-                    Background="{Binding InputBackground}"
+                    x:Name="VimBuffer"
+                    Grid.Row="1"
+                    Padding="15"
+                    AcceptsReturn="True"
+                    AcceptsTab="True"
+                    Background="#FF1E1E1E"
                     BorderThickness="0"
-                    CaretBrush="{Binding InputCaret}"
+                    CaretBrush="White"
+                    Focusable="True"
                     FontFamily="Consolas"
-                    FontSize="20"
-                    Foreground="{Binding InputForeground}"
-                    PasswordChar="{Binding InputPasswordChar}"
-                    Text="{Binding InputText, Mode=TwoWay}" />
+                    FontSize="16"
+                    Foreground="#FFEEEEEE"
+                    IsReadOnly="False"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    TextWrapping="NoWrap" />
+                <Border
+                    x:Name="VimCommandRow"
+                    Grid.Row="2"
+                    Padding="15,5"
+                    Background="#FF252525"
+                    IsVisible="False">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            FontFamily="Consolas"
+                            FontSize="16"
+                            Foreground="White"
+                            Text=":" />
+                        <TextBox
+                            x:Name="VimCommandInput"
+                            Grid.Column="1"
+                            Padding="0"
+                            VerticalContentAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CaretBrush="White"
+                            FontFamily="Consolas"
+                            FontSize="16"
+                            Foreground="White"
+                            ScrollViewer.HorizontalScrollBarVisibility="Hidden" />
+                    </Grid>
+                </Border>
+                <Border
+                    Grid.Row="3"
+                    Padding="15,7"
+                    Background="#FF303030">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock
+                            x:Name="VimModeText"
+                            Grid.Column="0"
+                            FontFamily="Consolas"
+                            FontSize="13"
+                            Foreground="#FFE5B94F" />
+                        <TextBlock
+                            x:Name="VimStatusText"
+                            Grid.Column="1"
+                            HorizontalAlignment="Right"
+                            FontFamily="Consolas"
+                            FontSize="13"
+                            Foreground="#FFCCCCCC" />
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
     </Border>

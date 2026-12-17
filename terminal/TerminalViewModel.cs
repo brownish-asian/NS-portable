@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using navigationshurely.profiling;
 using navigationshurely.security;
 using navigationshurely.admininput;
@@ -23,14 +24,21 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     private int _historyIndex = -1;
     private string _historyDraft = string.Empty;
     private bool _disposed;
+    private int _inputCursorPosition;
 
     [ObservableProperty]
     private string _inputText = string.Empty;
 
     public string Prompt => $"{_librarian.WorkingDirectory()} > ";
     public bool IsSecretInput => _securitySession.IsPrompting;
-    public string InputPrompt => IsSecretInput ? _securitySession.Prompt : Prompt;
+    // Keep the filesystem prompt visible during a security prompt, as in the
+    // WPF terminal. The display is one continuous line rather than two controls.
+    public string InputPrompt => IsSecretInput ? Prompt + _securitySession.Prompt : Prompt;
     public char InputPasswordChar => IsSecretInput ? '●' : '\0';
+    public int InputCursorPosition => _inputCursorPosition;
+    private string DisplayInputText => IsSecretInput ? new string('*', InputText.Length) : InputText;
+    public string InputTextBeforeCursor => DisplayInputText[..Math.Clamp(_inputCursorPosition, 0, DisplayInputText.Length)];
+    public string InputTextAfterCursor => DisplayInputText[Math.Clamp(_inputCursorPosition, 0, DisplayInputText.Length)..];
     public ObservableCollection<string> Transcript => _session.Transcript;
 
     // Profile-owned terminal palette. The shell UI binds to these rather than
@@ -44,6 +52,10 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     public IBrush InputCaret { get; private set; } = Brushes.White;
     public event Action? ExitRequested;
     public event Action? FreeMoveRequested;
+    public event Action<string, string>? VimRequested;
+    public event Action<string, bool>? ImagePickRequested;
+    public event Action<string>? ImagePasteRequested;
+    public event Action<string>? BackgroundImageRequested;
 
     public TerminalViewModel(ProfileManager profiles, AdminSecurityService security)
     {
@@ -57,6 +69,10 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         _processor.ExitTerminal += () => ExitRequested?.Invoke();
         _processor.ClearTerminal += _session.ClearTranscript;
         _processor.FreeMoveRequested += () => FreeMoveRequested?.Invoke();
+        _processor.VimRequested += (path, content) => VimRequested?.Invoke(path, content);
+        _processor.ImagePickRequested += (name, backgroundOnly) => ImagePickRequested?.Invoke(name, backgroundOnly);
+        _processor.ImagePasteRequested += name => ImagePasteRequested?.Invoke(name);
+        _processor.SetBackgroundRequested += path => BackgroundImageRequested?.Invoke(path);
         _processor.AdminSecurityCommandRequested += _securitySession.Begin;
         _securitySession.PromptChanged += OnSecurityPromptChanged;
         _securitySession.Response += _session.AddResponse;
@@ -70,6 +86,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     {
         string rawInput = InputText;
         InputText = string.Empty;
+        SetInputCursor(0);
         _historyIndex = -1;
         _historyDraft = string.Empty;
 
@@ -78,6 +95,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
             _securitySession.Submit(rawInput);
             OnPropertyChanged(nameof(InputPrompt));
             OnPropertyChanged(nameof(InputPasswordChar));
+            NotifyInputDisplayChanged();
             return;
         }
 
@@ -92,6 +110,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         catch (Exception ex) { _session.AddResponse($"Warning: profile snapshot could not be saved: {ex.Message}"); }
         OnPropertyChanged(nameof(Prompt));
         OnPropertyChanged(nameof(InputPrompt));
+        NotifyInputDisplayChanged();
     }
 
     public void ClearInput()
@@ -103,6 +122,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
             _securitySession.Cancel();
         OnPropertyChanged(nameof(InputPrompt));
         OnPropertyChanged(nameof(InputPasswordChar));
+        NotifyInputDisplayChanged();
     }
 
     public void CancelSecretInput() => ClearInput();
@@ -116,12 +136,173 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         int next = _historyIndex < 0 ? _history.Entries.Count - 1 : _historyIndex + direction;
         _historyIndex = Math.Clamp(next, 0, _history.Entries.Count);
         InputText = _historyIndex >= _history.Entries.Count ? _historyDraft : _history.Entries[_historyIndex];
+        SetInputCursor(InputText.Length);
     }
 
     public IReadOnlyList<string> GetCompletions(string text, int caret, out int replaceStart) =>
         _completion.GetCompletions(text, caret, out replaceStart);
 
     public void AddCompletionOutput(string value) => _session.AddResponse(value);
+
+    public void MoveInputCursor(int position) => SetInputCursor(position);
+
+    public void InsertInputText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        string before = InputText;
+        int cursor = Math.Clamp(_inputCursorPosition, 0, before.Length);
+        InputText = before.Insert(cursor, text);
+        SetInputCursor(cursor + text.Length);
+    }
+
+    public void DeleteInputBackward()
+    {
+        if (_inputCursorPosition <= 0 || InputText.Length == 0) return;
+        int start = _inputCursorPosition - 1;
+        InputText = InputText.Remove(start, 1);
+        SetInputCursor(start);
+    }
+
+    public void DeleteInputForward()
+    {
+        if (_inputCursorPosition >= InputText.Length) return;
+        InputText = InputText.Remove(_inputCursorPosition, 1);
+        SetInputCursor(_inputCursorPosition);
+    }
+
+    public void DeleteInputToStart()
+    {
+        if (_inputCursorPosition <= 0) return;
+        InputText = InputText[_inputCursorPosition..];
+        SetInputCursor(0);
+    }
+
+    public void DeleteInputToEnd()
+    {
+        if (_inputCursorPosition >= InputText.Length) return;
+        InputText = InputText[.._inputCursorPosition];
+        SetInputCursor(_inputCursorPosition);
+    }
+
+    public void DeletePreviousInputWord()
+    {
+        int start = FindPreviousWordBoundary(InputText, _inputCursorPosition);
+        if (start == _inputCursorPosition) return;
+        InputText = InputText.Remove(start, _inputCursorPosition - start);
+        SetInputCursor(start);
+    }
+
+    public void DeleteNextInputWord()
+    {
+        int end = FindNextWordBoundary(InputText, _inputCursorPosition);
+        if (end == _inputCursorPosition) return;
+        InputText = InputText.Remove(_inputCursorPosition, end - _inputCursorPosition);
+        SetInputCursor(_inputCursorPosition);
+    }
+
+    public void MoveInputToPreviousWord() => SetInputCursor(FindPreviousWordBoundary(InputText, _inputCursorPosition));
+    public void MoveInputToNextWord() => SetInputCursor(FindNextWordBoundary(InputText, _inputCursorPosition));
+
+    public void ReplaceInputRange(int start, int end, string replacement)
+    {
+        start = Math.Clamp(start, 0, InputText.Length);
+        end = Math.Clamp(end, start, InputText.Length);
+        replacement ??= string.Empty;
+        InputText = InputText[..start] + replacement + InputText[end..];
+        SetInputCursor(start + replacement.Length);
+    }
+
+    public string WriteVirtualFile(string path, string content)
+    {
+        string result = _librarian.WriteFile(path, content);
+        if (!string.IsNullOrEmpty(result)) return result;
+        try { _profiles.Save(); }
+        catch (Exception ex) { return $"write: content changed in memory but could not be saved: {ex.Message}"; }
+        return string.Empty;
+    }
+
+    public string ImportImage(string name, string path)
+    {
+        string result = _processor.ImportImageDesign(name, path);
+        SaveProfileSnapshot();
+        return result;
+    }
+
+    public string ImportBackgroundImage(string path)
+    {
+        string result = _processor.ImportBackgroundImage(path);
+        SaveProfileSnapshot();
+        return result;
+    }
+
+    public string ImportImageFromBitmap(string name, Bitmap bitmap)
+    {
+        string? temporaryPath = null;
+        try
+        {
+            temporaryPath = ImageAssetStore.SaveBitmap(bitmap, name + "_clipboard");
+            return ImportImage(name, temporaryPath);
+        }
+        catch (Exception ex)
+        {
+            return $"design image: clipboard image could not be imported: {ex.Message}";
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+                ImageAssetStore.DeleteIfUnused(temporaryPath, _librarian.Children.OfType<Profile>());
+        }
+    }
+
+    public void AddExternalResponse(string response)
+    {
+        if (!string.IsNullOrWhiteSpace(response)) _session.AddResponse(response);
+    }
+
+    private void SaveProfileSnapshot()
+    {
+        try { _profiles.Save(); }
+        catch (Exception ex) { _session.AddResponse($"Warning: profile snapshot could not be saved: {ex.Message}"); }
+    }
+
+    partial void OnInputTextChanged(string value)
+    {
+        _inputCursorPosition = Math.Clamp(_inputCursorPosition, 0, value.Length);
+        NotifyInputDisplayChanged();
+    }
+
+    private void SetInputCursor(int position)
+    {
+        int clamped = Math.Clamp(position, 0, InputText.Length);
+        if (_inputCursorPosition == clamped) return;
+        _inputCursorPosition = clamped;
+        OnPropertyChanged(nameof(InputCursorPosition));
+        OnPropertyChanged(nameof(InputTextBeforeCursor));
+        OnPropertyChanged(nameof(InputTextAfterCursor));
+    }
+
+    private void NotifyInputDisplayChanged()
+    {
+        OnPropertyChanged(nameof(InputTextBeforeCursor));
+        OnPropertyChanged(nameof(InputTextAfterCursor));
+        OnPropertyChanged(nameof(InputCursorPosition));
+    }
+
+    private static int FindPreviousWordBoundary(string text, int cursor)
+    {
+        int index = Math.Clamp(cursor, 0, text.Length);
+        while (index > 0 && char.IsWhiteSpace(text[index - 1])) index--;
+        while (index > 0 && !char.IsWhiteSpace(text[index - 1])) index--;
+        return index;
+    }
+
+    private static int FindNextWordBoundary(string text, int cursor)
+    {
+        int index = Math.Clamp(cursor, 0, text.Length);
+        while (index < text.Length && !char.IsWhiteSpace(text[index])) index++;
+        while (index < text.Length && char.IsWhiteSpace(text[index])) index++;
+        return index;
+    }
 
     private string GetHistoryText() => string.Join(Environment.NewLine, _history.Entries);
 
@@ -130,6 +311,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsSecretInput));
         OnPropertyChanged(nameof(InputPrompt));
         OnPropertyChanged(nameof(InputPasswordChar));
+        NotifyInputDisplayChanged();
     }
 
     private void OnProfileChanged(Profile profile)
@@ -137,6 +319,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         RefreshPalette();
         OnPropertyChanged(nameof(Prompt));
         OnPropertyChanged(nameof(InputPrompt));
+        NotifyInputDisplayChanged();
     }
 
     private void RefreshPalette()

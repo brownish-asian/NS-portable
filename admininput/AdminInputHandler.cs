@@ -1,42 +1,51 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Avalonia.Controls;
 using Avalonia.Input;
 using navigationshurely.terminal;
 
 namespace navigationshurely.admininput;
 
 /// <summary>
-/// Handles terminal-level shortcuts only. Avalonia's TextBox owns text editing,
-/// clipboard support, keyboard layouts, dead keys and IME composition.
+/// Owns terminal line editing and cursor placement. The focused Avalonia
+/// terminal line is a display surface; all shell editing is performed here
+/// so the prompt, input, and caret behave as one continuous terminal line.
+/// TextInput events are still supplied by Avalonia, preserving keyboard-layout
+/// and IME handling across Windows, macOS, and Linux.
 /// </summary>
 public sealed class AdminInputHandler
 {
-    public bool HandleKeyDown(KeyEventArgs e, TextBox input, TerminalViewModel viewModel)
+    public bool HandleKeyDown(KeyEventArgs e, TerminalViewModel viewModel)
     {
         ArgumentNullException.ThrowIfNull(e);
-        ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(viewModel);
 
-        if (viewModel.IsSecretInput)
+        bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+
+        if (control)
         {
-            if (e.Key == Key.Enter)
+            if (viewModel.IsSecretInput)
             {
-                viewModel.SubmitCurrentInput();
+                if (e.Key == Key.C)
+                {
+                    viewModel.CancelSecretInput();
+                    return true;
+                }
                 return true;
             }
-            if (e.Key == Key.Escape ||
-                (e.Key == Key.C && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
+
+            switch (e.Key)
             {
-                viewModel.CancelSecretInput();
-                return true;
+                case Key.A: viewModel.MoveInputCursor(0); return true;
+                case Key.E: viewModel.MoveInputCursor(viewModel.InputText.Length); return true;
+                case Key.U: viewModel.DeleteInputToStart(); return true;
+                case Key.K: viewModel.DeleteInputToEnd(); return true;
+                case Key.W: viewModel.DeletePreviousInputWord(); return true;
+                case Key.Left: viewModel.MoveInputToPreviousWord(); return true;
+                case Key.Right: viewModel.MoveInputToNextWord(); return true;
+                case Key.L: viewModel.ClearTranscript(); return true;
+                case Key.C: viewModel.ClearInput(); return true;
             }
-            // Never expose secret input to shell history or path completion.
-            if (e.Key == Key.Tab || e.Key == Key.Up || e.Key == Key.Down ||
-                (e.Key == Key.L && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
-                return true;
-            return false;
         }
 
         if (e.Key == Key.Enter)
@@ -44,45 +53,91 @@ public sealed class AdminInputHandler
             viewModel.SubmitCurrentInput();
             return true;
         }
+
         if (e.Key == Key.Escape)
         {
             viewModel.ClearInput();
             return true;
         }
+
+        if (e.Key == Key.Back)
+        {
+            viewModel.DeleteInputBackward();
+            return true;
+        }
+
+        if (e.Key == Key.Delete)
+        {
+            viewModel.DeleteInputForward();
+            return true;
+        }
+
+        if (e.Key == Key.Left)
+        {
+            viewModel.MoveInputCursor(viewModel.InputCursorPosition - 1);
+            return true;
+        }
+
+        if (e.Key == Key.Right)
+        {
+            viewModel.MoveInputCursor(viewModel.InputCursorPosition + 1);
+            return true;
+        }
+
+        if (e.Key == Key.Home)
+        {
+            viewModel.MoveInputCursor(0);
+            return true;
+        }
+
+        if (e.Key == Key.End)
+        {
+            viewModel.MoveInputCursor(viewModel.InputText.Length);
+            return true;
+        }
+
+        if (viewModel.IsSecretInput)
+        {
+            // Password prompts deliberately have no command history or shell
+            // completion. The remaining edit/movement keys above still work.
+            if (e.Key is Key.Tab or Key.Up or Key.Down)
+                return true;
+            return false;
+        }
+
         if (e.Key == Key.Up)
         {
             viewModel.NavigateHistory(-1);
-            input.CaretIndex = input.Text?.Length ?? 0;
             return true;
         }
+
         if (e.Key == Key.Down)
         {
             viewModel.NavigateHistory(1);
-            input.CaretIndex = input.Text?.Length ?? 0;
             return true;
         }
+
         if (e.Key == Key.Tab)
         {
-            Complete(input, viewModel);
+            Complete(viewModel);
             return true;
         }
-        if (e.Key == Key.L && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            viewModel.ClearTranscript();
-            return true;
-        }
-        if (e.Key == Key.C && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            viewModel.ClearInput();
-            return true;
-        }
+
         return false;
     }
 
-    private static void Complete(TextBox input, TerminalViewModel viewModel)
+    public bool HandleTextInput(string? text, TerminalViewModel viewModel)
     {
-        string text = input.Text ?? string.Empty;
-        int caret = input.CaretIndex;
+        if (string.IsNullOrEmpty(text)) return false;
+        if (text.Any(char.IsControl)) return false;
+        viewModel.InsertInputText(text);
+        return true;
+    }
+
+    private static void Complete(TerminalViewModel viewModel)
+    {
+        string text = viewModel.InputText;
+        int caret = viewModel.InputCursorPosition;
         IReadOnlyList<string> candidates = viewModel.GetCompletions(text, caret, out int start);
         if (candidates.Count == 0) return;
 
@@ -90,9 +145,7 @@ public sealed class AdminInputHandler
         string replacement = candidates.Count == 1 ? candidates[0] : CommonPrefix(candidates);
         if (replacement.Length > partial.Length)
         {
-            string updated = text[..start] + replacement + text[caret..];
-            input.Text = updated;
-            input.CaretIndex = start + replacement.Length;
+            viewModel.ReplaceInputRange(start, caret, replacement);
         }
         else if (candidates.Count > 1)
         {
@@ -107,7 +160,8 @@ public sealed class AdminInputHandler
         {
             int length = 0;
             while (length < prefix.Length && length < values[i].Length &&
-                char.ToUpperInvariant(prefix[length]) == char.ToUpperInvariant(values[i][length])) length++;
+                char.ToUpperInvariant(prefix[length]) == char.ToUpperInvariant(values[i][length]))
+                length++;
             prefix = prefix[..length];
         }
         return prefix;
