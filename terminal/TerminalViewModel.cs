@@ -57,13 +57,22 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     public event Action<string>? ImagePasteRequested;
     public event Action<string>? BackgroundImageRequested;
     public event Action<bool>? InstantSearchChanged;
+    public event Action<bool>? ScrollWheelNavigationChanged;
 
-    public TerminalViewModel(ProfileManager profiles, AdminSecurityService security, bool instantSearchEnabled = false)
+    public TerminalViewModel(
+        ProfileManager profiles,
+        AdminSecurityService security,
+        bool instantSearchEnabled = false,
+        bool scrollWheelNavigationEnabled = false)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
         _librarian = _profiles.Librarian;
-        _processor = new Processor(_librarian, GetHistoryText) { InstantSearchEnabled = instantSearchEnabled };
+        _processor = new Processor(_librarian, GetHistoryText)
+        {
+            InstantSearchEnabled = instantSearchEnabled,
+            ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled
+        };
         _completion = new TerminalCompletionProvider(_librarian);
         _librarian.ProfileChanged += OnProfileChanged;
         RefreshPalette();
@@ -75,6 +84,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         _processor.ImagePasteRequested += name => ImagePasteRequested?.Invoke(name);
         _processor.SetBackgroundRequested += path => BackgroundImageRequested?.Invoke(path);
         _processor.InstantSearchChanged += value => InstantSearchChanged?.Invoke(value);
+        _processor.ScrollWheelNavigationChanged += value => ScrollWheelNavigationChanged?.Invoke(value);
         _processor.AdminSecurityCommandRequested += _securitySession.Begin;
         _securitySession.PromptChanged += OnSecurityPromptChanged;
         _securitySession.Response += _session.AddResponse;

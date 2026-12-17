@@ -25,6 +25,9 @@ public sealed class AppSettings
     /// <summary>Automatically rerun a valid search draft as the user edits it.</summary>
     public bool InstantSearchEnabled { get; set; }
 
+    /// <summary>Allows the mouse wheel to navigate the current B/C/V mode.</summary>
+    public bool ScrollWheelNavigationEnabled { get; set; }
+
     // Avalonia currently cycles through bundled assets only. Store the asset
     // name rather than an executable-relative or platform-specific file path.
     public string LastBackgroundAssetName { get; set; } = "dbw59.jpg";

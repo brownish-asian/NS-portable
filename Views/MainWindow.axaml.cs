@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using navigationshurely.data;
 using navigationshurely.ViewModels;
 using navigationshurely.layout;
@@ -36,6 +37,37 @@ public partial class MainWindow : Window
         // consume navigation keys. This mirrors WPF PreviewKeyDown and keeps
         // the search parser in control of Tab, Enter, arrows and Ctrl chords.
         AddHandler(KeyDownEvent, MainWindow_PreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(InputElement.PointerWheelChangedEvent, MainWindow_PointerWheelChanged, RoutingStrategies.Tunnel);
+    }
+
+    private void MainWindow_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        // Leave wheel gestures to native list/scroll surfaces, the terminal,
+        // custom interactive designs and the profile layout editor.
+        if (DataContext is not MainViewModel vm ||
+            AdminTerminalPanel.IsVisible ||
+            _layoutManager?.IsEnabled == true ||
+            _designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true ||
+            IsWithinListOrScrollViewer(e.Source as Visual))
+        {
+            return;
+        }
+
+        if (vm.HandleScrollWheel(e.Delta.Y))
+            e.Handled = true;
+    }
+
+    private static bool IsWithinListOrScrollViewer(Visual? element)
+    {
+        while (element is not null)
+        {
+            if (element is ListBox or ScrollViewer)
+                return true;
+
+            element = element.GetVisualParent();
+        }
+
+        return false;
     }
 
     private void MainWindow_PreviewKeyDown(object? sender, KeyEventArgs e)

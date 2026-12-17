@@ -14,7 +14,7 @@ public sealed class TerminalCompletionProvider
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
         "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
-        "instant-search", "instantsearch", "isearch"
+        "instant-search", "instantsearch", "isearch", "scrollwheel", "scroll-wheel", "wheel"
     ];
 
     private readonly Librarian _librarian;
@@ -43,8 +43,13 @@ public sealed class TerminalCompletionProvider
             previous.Equals("background-import", StringComparison.OrdinalIgnoreCase))
             return _librarian.CompletePaths(partial);
 
-        if (words.Length >= 1 && words[0].Equals("instant-search", StringComparison.OrdinalIgnoreCase) ||
-            words.Length >= 1 && (words[0].Equals("instantsearch", StringComparison.OrdinalIgnoreCase) || words[0].Equals("isearch", StringComparison.OrdinalIgnoreCase)))
+        if (words.Length >= 1 &&
+            (words[0].Equals("instant-search", StringComparison.OrdinalIgnoreCase) ||
+             words[0].Equals("instantsearch", StringComparison.OrdinalIgnoreCase) ||
+             words[0].Equals("isearch", StringComparison.OrdinalIgnoreCase) ||
+             words[0].Equals("scrollwheel", StringComparison.OrdinalIgnoreCase) ||
+             words[0].Equals("scroll-wheel", StringComparison.OrdinalIgnoreCase) ||
+             words[0].Equals("wheel", StringComparison.OrdinalIgnoreCase)))
             return Match(partial, "on", "off", "toggle", "status");
 
         if (words.Length >= 1 && words[0].Equals("design", StringComparison.OrdinalIgnoreCase))

@@ -29,7 +29,9 @@ public sealed class Processor
     public event Action<string>? ImagePasteRequested;
     public event Action<string>? SetBackgroundRequested;
     public event Action<bool>? InstantSearchChanged;
+    public event Action<bool>? ScrollWheelNavigationChanged;
     public bool InstantSearchEnabled { get; set; }
+    public bool ScrollWheelNavigationEnabled { get; set; }
 
     public Processor(Librarian librarian, Func<string>? historyProvider = null)
     {
@@ -172,6 +174,12 @@ public sealed class Processor
                     InstantSearchEnabled = value;
                     InstantSearchChanged?.Invoke(value);
                 });
+            case "scrollwheel": case "scroll-wheel": case "wheel":
+                return ExecuteFeatureToggle(args, "scroll-wheel Bible navigation", ScrollWheelNavigationEnabled, value =>
+                {
+                    ScrollWheelNavigationEnabled = value;
+                    ScrollWheelNavigationChanged?.Invoke(value);
+                });
             default: return $"{command}: command not found.";
         }
     }
@@ -181,7 +189,7 @@ public sealed class Processor
         if (args.Count == 0 || (args.Count == 1 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase)))
             return $"{featureName}: {(currentValue ? "enabled" : "disabled")}.";
         if (args.Count != 1)
-            return "Usage: instant-search on|off|toggle|status";
+            return $"Usage: {(featureName == "instant search" ? "instant-search" : "scrollwheel")} on|off|toggle|status";
 
         bool nextValue;
         if (args[0].Equals("on", StringComparison.OrdinalIgnoreCase) ||
@@ -796,6 +804,7 @@ public sealed class Processor
             "Design types: rectangle, circle, triangle, diamond, line, text, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider, panel.",
             "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick.",
             "Instant search: instant-search [on|off|toggle|status] (aliases: instantsearch, isearch).",
+            "Scroll-wheel navigation: scrollwheel [on|off|toggle|status] (aliases: scroll-wheel, wheel).",
             "Use quotes around arguments containing spaces. Use ; to chain commands and > or >> to redirect output.");
     }
 
@@ -824,6 +833,7 @@ public sealed class Processor
             "vim" => "vim <filename>\nOpens a virtual file in the Vim-style editor. Use i to insert, Esc for Normal mode, :w to save, :q to quit, and :wq to save and quit. New files are created on :w.",
             "design" => "list shows profile-owned visuals. add <name> <type> [text] creates one; duplicate <name> <new-name> copies it; remove <name> deletes it; set <name> <property> <value> changes x/left, y/top, width, height, z/zindex, text, foreground/fg, background/fill, border/stroke, borderthickness/stroke-width, corner/cornerradius, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, or cycle. Supported types: rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider and panel.\nimage list|import|pick|paste|cycle|background|remove|background-import|background-pick manages imported images and profile wallpapers.",
             "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
+            "scrollwheel" or "scroll-wheel" or "wheel" => "scrollwheel on|off|toggle|status\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Aliases: scroll-wheel, wheel.",
             _ => $"No manual entry for '{args[0]}'."
         };
     }

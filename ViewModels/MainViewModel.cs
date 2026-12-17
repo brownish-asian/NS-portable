@@ -63,6 +63,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly SettingsGuy _settingsGuy;
     private readonly AppSettings _appSettings;
     private bool _instantSearchEnabled;
+    private bool _scrollWheelNavigationEnabled;
     private string? _lastInstantSearchDraft;
     private readonly AdminSecurityService _adminSecurityService;
     private bool _adminUnlockAcceptedForCurrentCommand;
@@ -353,6 +354,7 @@ public partial class MainViewModel : ViewModelBase
         AppSettings savedSettings = _settingsGuy.loAd();
         _appSettings = savedSettings;
         _instantSearchEnabled = savedSettings.InstantSearchEnabled;
+        _scrollWheelNavigationEnabled = savedSettings.ScrollWheelNavigationEnabled;
 
         // Terminal storage is independent of Bible preferences. The profile store
         // owns its own atomic snapshot so shell files cannot corrupt settings.json.
@@ -433,12 +435,44 @@ public partial class MainViewModel : ViewModelBase
 
     public TerminalViewModel CreateTerminalViewModel()
     {
-        var terminal = new TerminalViewModel(_profileManager, _adminSecurityService, _instantSearchEnabled);
+        var terminal = new TerminalViewModel(
+            _profileManager,
+            _adminSecurityService,
+            _instantSearchEnabled,
+            _scrollWheelNavigationEnabled);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
+        terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
         return terminal;
     }
 
     public bool InstantSearchEnabled => _instantSearchEnabled;
+    public bool ScrollWheelNavigationEnabled => _scrollWheelNavigationEnabled;
+
+    /// <summary>
+    /// Applies one mouse-wheel gesture to the currently selected Bible
+    /// navigation mode. The view filters scrollable controls before calling.
+    /// </summary>
+    public bool HandleScrollWheel(double verticalDelta)
+    {
+        if (!_scrollWheelNavigationEnabled || verticalDelta == 0)
+            return false;
+
+        State state = _linguist.getState();
+        if (state is not (State.B or State.C or State.V))
+            return false;
+
+        int steps = Math.Max(1, (int)Math.Round(Math.Abs(verticalDelta)));
+        _navigator.ProcessCommand(new Command
+        {
+            Mode = state,
+            Direction = verticalDelta > 0 ? Direct.Up : Direct.Down,
+            Quantity = steps
+        });
+
+        InterfaceUpdate(commandWasProcessedByNavigator: true);
+        SaveSettings();
+        return true;
+    }
 
     public Config GetLayoutConfig(UserInterface control) =>
         _profileManager.CurrentProfile.GetControlConfig(control);
@@ -648,6 +682,14 @@ public partial class MainViewModel : ViewModelBase
         // search/UI state are deliberately not persisted.
         if (commandWasProcessedByNavigator)
             SaveSettings();
+    }
+
+    private void SetScrollWheelNavigationEnabled(bool enabled)
+    {
+        _scrollWheelNavigationEnabled = enabled;
+        _appSettings.ScrollWheelNavigationEnabled = enabled;
+        OnPropertyChanged(nameof(ScrollWheelNavigationEnabled));
+        SaveSettings();
     }
 
     private void SetInstantSearchEnabled(bool enabled)
@@ -967,6 +1009,7 @@ public partial class MainViewModel : ViewModelBase
         _appSettings.LastPreferredLayout = IsClassicLayout ? 1 : 0;
         _appSettings.LastOptionsHint = _optionsVisible;
         _appSettings.InstantSearchEnabled = _instantSearchEnabled;
+        _appSettings.ScrollWheelNavigationEnabled = _scrollWheelNavigationEnabled;
         _appSettings.LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex];
         _appSettings.LastMarks = _navigator.BookMarks()
             .ToDictionary(
