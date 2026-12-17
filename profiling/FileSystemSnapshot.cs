@@ -19,6 +19,7 @@ public sealed class FileSystemEntrySnapshot
     public string ProfileBackgroundImagePath { get; set; } = string.Empty;
     public List<ImageDesignSnapshot> ImageDesigns { get; set; } = new();
     public List<FileSystemEntrySnapshot> Children { get; set; } = new();
+    public DesignElementSnapshot? Design { get; set; }
 }
 
 public sealed class ImageDesignSnapshot
@@ -32,4 +33,29 @@ public sealed class ImageDesignSnapshot
     public double Height { get; set; } = 250;
     public double Opacity { get; set; } = 1;
     public int ZIndex { get; set; } = 10;
+}
+
+/// <summary>JSON-safe state for a custom visual; no Avalonia types are persisted.</summary>
+public sealed class DesignElementSnapshot
+{
+    public string Kind { get; set; } = "Text";
+    public double Left { get; set; } = 120;
+    public double Top { get; set; } = 120;
+    public double Width { get; set; } = 240;
+    public double Height { get; set; } = 100;
+    public double FontSize { get; set; } = 24;
+    public double Opacity { get; set; } = 1;
+    public double BorderThickness { get; set; } = 1;
+    public double CornerRadius { get; set; }
+    public double ShadowBlur { get; set; }
+    public double ShadowDepth { get; set; } = 2;
+    public int ZIndex { get; set; } = 10;
+    public double Value { get; set; } = 50;
+    public string Text { get; set; } = string.Empty;
+    public string Foreground { get; set; } = "#FFFFFFFF";
+    public string Background { get; set; } = "#00000000";
+    public string Border { get; set; } = "#FFFFFFFF";
+    public string ShadowColor { get; set; } = "#99000000";
+    public string ImagePath { get; set; } = string.Empty;
+    public bool IncludeInBackgroundCycle { get; set; }
 }

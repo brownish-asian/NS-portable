@@ -257,18 +257,6 @@ public sealed class Librarian : StorageFacility
                 {
                     BackgroundImagePath = profile.BackgroundImagePath
                 };
-                foreach (ImageDesign image in profile.ImageDesigns)
-                {
-                    copyProfile.SetImageDesign(image.Name, image.ImagePath);
-                    ImageDesign clonedImage = copyProfile.FindImageDesign(image.Name)!;
-                    clonedImage.IncludeInBackgroundCycle = image.IncludeInBackgroundCycle;
-                    clonedImage.Left = image.Left;
-                    clonedImage.Top = image.Top;
-                    clonedImage.Width = image.Width;
-                    clonedImage.Height = image.Height;
-                    clonedImage.Opacity = image.Opacity;
-                    clonedImage.ZIndex = image.ZIndex;
-                }
                 foreach (Data child in profile.Children) copyProfile.AddData(CloneData(child, GetStorageKey(child)));
                 return copyProfile;
             case StorageFacility dir:
@@ -280,6 +268,7 @@ public sealed class Librarian : StorageFacility
                 copyConfig.ChangeInfo(config.Info);
                 if (!string.Equals(copyConfig.Title, newName, StringComparison.Ordinal)) copyConfig.Rename(newName);
                 return copyConfig;
+            case DesignElement design: return design.Clone(newName);
             case TextFile file: return new TextFile(newName, file.Content);
             default: return new TextFile(newName, source.Info);
         }
@@ -434,18 +423,6 @@ public sealed class Librarian : StorageFacility
             case Profile profile:
                 result.Kind = "profile";
                 result.ProfileBackgroundImagePath = profile.BackgroundImagePath;
-                result.ImageDesigns = profile.ImageDesigns.Select(image => new ImageDesignSnapshot
-                {
-                    Name = image.Name,
-                    ImagePath = image.ImagePath,
-                    IncludeInBackgroundCycle = image.IncludeInBackgroundCycle,
-                    Left = image.Left,
-                    Top = image.Top,
-                    Width = image.Width,
-                    Height = image.Height,
-                    Opacity = image.Opacity,
-                    ZIndex = image.ZIndex
-                }).ToList();
                 foreach (Data child in profile.Children) result.Children.Add(CreateSnapshot(child));
                 break;
             case StorageFacility dir:
@@ -454,6 +431,8 @@ public sealed class Librarian : StorageFacility
                 break;
             case Config config:
                 result.Kind = "config"; result.ConfigIdentifier = config.Identifier.ToString(); result.Content = config.Info; break;
+            case DesignElement design:
+                result.Kind = "design"; result.Design = design.ToSnapshot(); break;
             case TextFile file:
                 result.Kind = "text"; result.Content = file.Content; break;
             default:
@@ -469,6 +448,7 @@ public sealed class Librarian : StorageFacility
             "profile" => RestoreDirectory(entry, true),
             "directory" => RestoreDirectory(entry, false),
             "config" => RestoreConfig(entry),
+            "design" => DesignElement.FromSnapshot(entry.Name, entry.Design ?? new DesignElementSnapshot()),
             "text" => new TextFile(entry.Name, entry.Content ?? string.Empty),
             _ => throw new InvalidOperationException($"Unknown filesystem entry type '{entry.Kind}'.")
         };
@@ -484,15 +464,18 @@ public sealed class Librarian : StorageFacility
             {
                 if (string.IsNullOrWhiteSpace(image.Name) || string.IsNullOrWhiteSpace(image.ImagePath))
                     continue;
-                restoredProfile.SetImageDesign(image.Name, image.ImagePath);
-                ImageDesign restoredImage = restoredProfile.FindImageDesign(image.Name)!;
-                restoredImage.IncludeInBackgroundCycle = image.IncludeInBackgroundCycle;
-                restoredImage.Left = image.Left;
-                restoredImage.Top = image.Top;
-                restoredImage.Width = image.Width;
-                restoredImage.Height = image.Height;
-                restoredImage.Opacity = image.Opacity;
-                restoredImage.ZIndex = image.ZIndex;
+                var restoredImage = new DesignElement(image.Name, DesignKind.Image)
+                {
+                    ImagePath = image.ImagePath,
+                    IncludeInBackgroundCycle = image.IncludeInBackgroundCycle,
+                    Left = image.Left,
+                    Top = image.Top,
+                    Width = image.Width,
+                    Height = image.Height,
+                    Opacity = image.Opacity,
+                    ZIndex = image.ZIndex
+                };
+                restoredProfile.AddData(restoredImage);
             }
         }
         foreach (FileSystemEntrySnapshot child in entry.Children ?? new()) directory.AddData(RestoreEntry(child));

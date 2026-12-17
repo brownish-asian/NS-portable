@@ -56,13 +56,14 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     public event Action<string, bool>? ImagePickRequested;
     public event Action<string>? ImagePasteRequested;
     public event Action<string>? BackgroundImageRequested;
+    public event Action<bool>? InstantSearchChanged;
 
-    public TerminalViewModel(ProfileManager profiles, AdminSecurityService security)
+    public TerminalViewModel(ProfileManager profiles, AdminSecurityService security, bool instantSearchEnabled = false)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
         _librarian = _profiles.Librarian;
-        _processor = new Processor(_librarian, GetHistoryText);
+        _processor = new Processor(_librarian, GetHistoryText) { InstantSearchEnabled = instantSearchEnabled };
         _completion = new TerminalCompletionProvider(_librarian);
         _librarian.ProfileChanged += OnProfileChanged;
         RefreshPalette();
@@ -73,6 +74,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         _processor.ImagePickRequested += (name, backgroundOnly) => ImagePickRequested?.Invoke(name, backgroundOnly);
         _processor.ImagePasteRequested += name => ImagePasteRequested?.Invoke(name);
         _processor.SetBackgroundRequested += path => BackgroundImageRequested?.Invoke(path);
+        _processor.InstantSearchChanged += value => InstantSearchChanged?.Invoke(value);
         _processor.AdminSecurityCommandRequested += _securitySession.Begin;
         _securitySession.PromptChanged += OnSecurityPromptChanged;
         _securitySession.Response += _session.AddResponse;

@@ -73,7 +73,7 @@ public static class ImageAssetStore
         foreach (Profile profile in profiles)
         {
             AddManagedPath(referenced, profile.BackgroundImagePath);
-            foreach (ImageDesign image in profile.ImageDesigns)
+            foreach (DesignElement image in profile.ImageDesigns)
                 AddManagedPath(referenced, image.ImagePath);
         }
 

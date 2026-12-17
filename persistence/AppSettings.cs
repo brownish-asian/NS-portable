@@ -22,6 +22,9 @@ public sealed class AppSettings
     // Whether navigation suggestion lists (right and bottom) are enabled.
     public bool LastOptionsHint { get; set; } = true;
 
+    /// <summary>Automatically rerun a valid search draft as the user edits it.</summary>
+    public bool InstantSearchEnabled { get; set; }
+
     // Avalonia currently cycles through bundled assets only. Store the asset
     // name rather than an executable-relative or platform-specific file path.
     public string LastBackgroundAssetName { get; set; } = "dbw59.jpg";

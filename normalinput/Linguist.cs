@@ -1748,6 +1748,18 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     public string CurrentSearchDraft => wholeQueryWithCommas;
 
+    /// <summary>Whether the current search draft is complete enough to run without Enter.</summary>
+    public bool CanRunSearchImmediately =>
+      (state == State.Query || state == State.Filter || state == State.Choice) &&
+      HasSearchCriteria() && parseState == ParseState.Start && activeFilter == null;
+
+    /// <summary>Marks the current draft as the source of the live result set.</summary>
+    public void MarkInstantSearchCompleted()
+    {
+      lastSubmittedSearch = wholeQueryWithCommas;
+      NotifySearchDraftVisibilityChanged();
+    }
+
     private static bool IsPrivateUseInputToken(char value) =>
       value >= '\uE000' && value <= '\uE2FF';
 

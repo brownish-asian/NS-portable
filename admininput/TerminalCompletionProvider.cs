@@ -13,7 +13,8 @@ public sealed class TerminalCompletionProvider
         "basename", "cat", "cd", "clear", "colour", "color", "cp", "dirname", "echo", "exit",
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
-        "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd"
+        "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
+        "instant-search", "instantsearch", "isearch"
     ];
 
     private readonly Librarian _librarian;
@@ -42,37 +43,49 @@ public sealed class TerminalCompletionProvider
             previous.Equals("background-import", StringComparison.OrdinalIgnoreCase))
             return _librarian.CompletePaths(partial);
 
+        if (words.Length >= 1 && words[0].Equals("instant-search", StringComparison.OrdinalIgnoreCase) ||
+            words.Length >= 1 && (words[0].Equals("instantsearch", StringComparison.OrdinalIgnoreCase) || words[0].Equals("isearch", StringComparison.OrdinalIgnoreCase)))
+            return Match(partial, "on", "off", "toggle", "status");
+
         if (words.Length >= 1 && words[0].Equals("design", StringComparison.OrdinalIgnoreCase))
         {
             if (words.Length == 1)
-                return Match(partial, "image", "set");
+                return Match(partial, "list", "add", "duplicate", "remove", "set", "image");
 
-            if (words.Length == 2 && words[1].Equals("image", StringComparison.OrdinalIgnoreCase))
-                return Match(partial, "list", "import", "pick", "paste", "cycle", "background", "remove", "background-import", "background-pick");
+            string action = words[1].ToLowerInvariant();
+            if (words.Length == 2)
+            {
+                if (action == "image")
+                    return Match(partial, "list", "import", "pick", "paste", "cycle", "background", "remove", "background-import", "background-pick");
+                if (action is "set" or "remove" or "duplicate") return CompleteDesignNames(partial);
+            }
 
-            if (words.Length == 2 && words[1].Equals("set", StringComparison.OrdinalIgnoreCase))
-                return CompleteImageNames(partial);
+            if (words.Length == 3)
+            {
+                if (action == "add")
+                    return Match(partial, "rectangle", "circle", "ellipse", "triangle", "diamond", "line", "text", "textblock", "border", "scrollview", "image", "button", "textbox", "checkbox", "radiobutton", "label", "listbox", "combobox", "groupbox", "progressbar", "slider", "panel");
+                if (action == "set")
+                    return Match(partial, "x", "y", "left", "top", "width", "height", "z", "zindex", "text", "foreground", "fg", "background", "fill", "border", "stroke", "borderthickness", "stroke-width", "corner", "cornerradius", "fontsize", "opacity", "shadowcolor", "shadowblur", "shadowdepth", "value", "cycle");
+                string imageAction = words[2].ToLowerInvariant();
+                if (action == "image" && imageAction is "remove" or "background" or "cycle")
+                    return CompleteImageNames(partial);
+                if (action == "image" && imageAction is "import" or "pick" or "paste")
+                    return Array.Empty<string>();
+            }
 
-            if (words.Length == 3 && words[1].Equals("image", StringComparison.OrdinalIgnoreCase) &&
-                (words[2].Equals("remove", StringComparison.OrdinalIgnoreCase) ||
-                 words[2].Equals("background", StringComparison.OrdinalIgnoreCase) ||
-                 words[2].Equals("cycle", StringComparison.OrdinalIgnoreCase)))
-                return CompleteImageNames(partial);
-
-            if (words.Length == 3 && words[1].Equals("set", StringComparison.OrdinalIgnoreCase))
-                return Match(partial, "x", "y", "left", "top", "width", "height", "zindex", "opacity", "cycle");
-
-            if (words.Length == 4 && words[1].Equals("set", StringComparison.OrdinalIgnoreCase) &&
-                words[3].Equals("cycle", StringComparison.OrdinalIgnoreCase))
+            if (words.Length == 4 && action == "set" && words[3].Equals("cycle", StringComparison.OrdinalIgnoreCase))
                 return Match(partial, "on", "off");
-
-            if (words.Length == 4 && words[1].Equals("image", StringComparison.OrdinalIgnoreCase) &&
-                words[2].Equals("cycle", StringComparison.OrdinalIgnoreCase))
+            if (words.Length == 4 && action == "image" && words[2].Equals("cycle", StringComparison.OrdinalIgnoreCase))
                 return Match(partial, "on", "off");
         }
 
         return _librarian.CompletePaths(partial);
     }
+
+    private string[] CompleteDesignNames(string partial) => _librarian.CurrentProfile.Designs
+        .Select(design => design.Name)
+        .Where(name => name.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+        .ToArray();
 
     private string[] CompleteImageNames(string partial) => _librarian.CurrentProfile.ImageDesigns
         .Select(image => image.Name)

@@ -28,6 +28,8 @@ public sealed class Processor
     public event Action<string, bool>? ImagePickRequested;
     public event Action<string>? ImagePasteRequested;
     public event Action<string>? SetBackgroundRequested;
+    public event Action<bool>? InstantSearchChanged;
+    public bool InstantSearchEnabled { get; set; }
 
     public Processor(Librarian librarian, Func<string>? historyProvider = null)
     {
@@ -164,8 +166,37 @@ public sealed class Processor
                 return "Entering free-move layout editor...";
             case "vim": return ExecuteVim(args);
             case "design": return ExecuteDesign(args);
+            case "instant-search": case "instantsearch": case "isearch":
+                return ExecuteFeatureToggle(args, "instant search", InstantSearchEnabled, value =>
+                {
+                    InstantSearchEnabled = value;
+                    InstantSearchChanged?.Invoke(value);
+                });
             default: return $"{command}: command not found.";
         }
+    }
+
+    private static string ExecuteFeatureToggle(List<string> args, string featureName, bool currentValue, Action<bool> setValue)
+    {
+        if (args.Count == 0 || (args.Count == 1 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase)))
+            return $"{featureName}: {(currentValue ? "enabled" : "disabled")}.";
+        if (args.Count != 1)
+            return "Usage: instant-search on|off|toggle|status";
+
+        bool nextValue;
+        if (args[0].Equals("on", StringComparison.OrdinalIgnoreCase) ||
+            args[0].Equals("enable", StringComparison.OrdinalIgnoreCase) ||
+            args[0].Equals("activate", StringComparison.OrdinalIgnoreCase) ||
+            args[0].Equals("activated", StringComparison.OrdinalIgnoreCase)) nextValue = true;
+        else if (args[0].Equals("off", StringComparison.OrdinalIgnoreCase) ||
+                 args[0].Equals("disable", StringComparison.OrdinalIgnoreCase) ||
+                 args[0].Equals("deactivate", StringComparison.OrdinalIgnoreCase) ||
+                 args[0].Equals("deactivated", StringComparison.OrdinalIgnoreCase)) nextValue = false;
+        else if (args[0].Equals("toggle", StringComparison.OrdinalIgnoreCase)) nextValue = !currentValue;
+        else return "Expected on/activate, off/deactivate, toggle, or status.";
+
+        setValue(nextValue);
+        return $"{featureName}: {(nextValue ? "enabled" : "disabled")}.";
     }
 
     private string ExecuteVim(List<string> args)
@@ -182,65 +213,111 @@ public sealed class Processor
 
     private string ExecuteDesign(List<string> args)
     {
-        if (args.Count == 0)
-            return "Usage: design image ... | set <image-name> <property> <value>";
+        if (args.Count == 0) return DesignUsage();
+        string action = args[0].ToLowerInvariant();
+        Profile profile = _librarian.CurrentProfile;
 
-        if (args[0].Equals("image", StringComparison.OrdinalIgnoreCase))
-            return ExecuteDesignImage(args.Skip(1).ToList());
-        if (args[0].Equals("set", StringComparison.OrdinalIgnoreCase))
-            return ExecuteDesignSet(args.Skip(1).ToList());
+        switch (action)
+        {
+            case "list":
+                if (args.Count != 1) return "Usage: design list";
+                return profile.Designs.Count == 0
+                    ? "No custom designs in this profile."
+                    : string.Join(Environment.NewLine, profile.Designs.OrderBy(item => item.ZIndex)
+                        .Select(item => $"{item.Name}  {item.Kind}  ({item.Left:0.##},{item.Top:0.##})  {item.Width:0.##}x{item.Height:0.##}  z={item.ZIndex}"));
 
-        return "Usage: design image ... | set <image-name> <property> <value>";
+            case "add":
+                if (args.Count is not (3 or 4)) return "Usage: design add <name> <type> [text]";
+                if (!TryParseDesignKind(args[2], out DesignKind kind))
+                    return $"design: unsupported type '{args[2]}'. Use: {DesignKindsText()}";
+                if (profile.FindDesign(args[1]) != null) return $"design: '{args[1]}' already exists.";
+                try
+                {
+                    var created = new DesignElement(args[1], kind);
+                    if (args.Count == 4) created.Text = args[3];
+                    string result = profile.AddDesign(created);
+                    if (!string.IsNullOrEmpty(result)) return result;
+                    _librarian.NotifyProfileChanged();
+                    return $"design: created {kind} '{created.Name}'.";
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                { return $"design: {ex.Message}"; }
+
+            case "duplicate":
+                if (args.Count != 3) return "Usage: design duplicate <existing-name> <new-name>";
+                DesignElement? original = profile.FindDesign(args[1]);
+                if (original is null) return $"design: '{args[1]}' does not exist.";
+                try
+                {
+                    DesignElement duplicate = original.Clone(args[2]);
+                    string result = profile.AddDesign(duplicate);
+                    if (!string.IsNullOrEmpty(result)) return result;
+                    _librarian.NotifyProfileChanged();
+                    return $"design: duplicated '{original.Name}' as '{duplicate.Name}'.";
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                { return $"design: {ex.Message}"; }
+
+            case "remove":
+                if (args.Count != 2) return "Usage: design remove <name>";
+                if (!profile.RemoveDesign(args[1], out DesignElement? removed))
+                    return $"design: '{args[1]}' does not exist.";
+                if (removed!.Kind == DesignKind.Image)
+                    ImageAssetStore.DeleteIfUnused(removed.ImagePath, _librarian.Children.OfType<Profile>());
+                _librarian.NotifyProfileChanged();
+                return $"design: removed '{removed.Name}'.";
+
+            case "set":
+                if (args.Count != 4) return "Usage: design set <name> <property> <value>";
+                DesignElement? element = profile.FindDesign(args[1]);
+                if (element is null) return $"design: '{args[1]}' does not exist.";
+                try
+                {
+                    SetDesignProperty(element, args[2], args[3]);
+                    _librarian.NotifyProfileChanged();
+                    return $"design: {element.Name}.{args[2]} updated.";
+                }
+                catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException or OverflowException)
+                { return $"design: {ex.Message}"; }
+
+            case "image":
+                return ExecuteDesignImage(args.Skip(1).ToList());
+            default:
+                return DesignUsage();
+        }
     }
 
-    private string ExecuteDesignSet(List<string> args)
+    private static string DesignUsage() =>
+        "Usage: design list | add <name> <type> [text] | duplicate <name> <new-name> | " +
+        "remove <name> | set <name> <property> <value> | image <operation>";
+
+    private static void SetDesignProperty(DesignElement element, string property, string value)
     {
-        if (args.Count != 3)
-            return "Usage: design set <image-name> <property> <value>";
-
-        ImageDesign? image = _librarian.CurrentProfile.FindImageDesign(args[0]);
-        if (image is null)
-            return $"design: '{args[0]}' is not an imported image.";
-
-        string property = args[1].ToLowerInvariant();
-        string value = args[2];
-        try
+        switch (property.ToLowerInvariant())
         {
-            switch (property)
-            {
-                case "x": case "left": image.Left = ParseDesignDouble(value, property); break;
-                case "y": case "top": image.Top = ParseDesignDouble(value, property); break;
-                case "width":
-                    image.Width = ParseDesignDouble(value, property);
-                    if (image.Width <= 0) throw new ArgumentOutOfRangeException(property, "Width must be greater than zero.");
-                    break;
-                case "height":
-                    image.Height = ParseDesignDouble(value, property);
-                    if (image.Height <= 0) throw new ArgumentOutOfRangeException(property, "Height must be greater than zero.");
-                    break;
-                case "z": case "zindex":
-                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int zIndex))
-                        throw new FormatException("zindex must be a whole number.");
-                    image.ZIndex = zIndex;
-                    break;
-                case "opacity":
-                    image.Opacity = ParseDesignDouble(value, property);
-                    if (image.Opacity is < 0 or > 1) throw new ArgumentOutOfRangeException(property, "Opacity must be between 0 and 1.");
-                    break;
-                case "cycle":
-                    if (!TryParseBoolean(value, out bool cycle)) throw new FormatException("Use 'on' or 'off' for cycle.");
-                    image.IncludeInBackgroundCycle = cycle;
-                    break;
-                default:
-                    return "design set: properties for images are x, y, width, height, zindex, opacity and cycle.";
-            }
-
-            _librarian.NotifyProfileChanged();
-            return $"design: {image.Name}.{property} updated.";
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
-        {
-            return $"design: {ex.Message}";
+            case "x": case "left": element.Left = ParseDesignDouble(value, property); break;
+            case "y": case "top": element.Top = ParseDesignDouble(value, property); break;
+            case "width": element.Width = ParseDesignDouble(value, property); break;
+            case "height": element.Height = ParseDesignDouble(value, property); break;
+            case "z": case "zindex": element.ZIndex = ParseDesignInteger(value, property); break;
+            case "text": element.Text = value; break;
+            case "foreground": case "fg": element.Foreground = value; break;
+            case "background": case "fill": element.Background = value; break;
+            case "border": case "stroke": element.Border = value; break;
+            case "borderthickness": case "stroke-width": element.BorderThickness = ParseDesignDouble(value, property); break;
+            case "corner": case "cornerradius": element.CornerRadius = ParseDesignDouble(value, property); break;
+            case "fontsize": element.FontSize = ParseDesignDouble(value, property); break;
+            case "opacity": element.Opacity = ParseDesignDouble(value, property); break;
+            case "shadowcolor": element.ShadowColor = value; break;
+            case "shadowblur": element.ShadowBlur = ParseDesignDouble(value, property); break;
+            case "shadowdepth": element.ShadowDepth = ParseDesignDouble(value, property); break;
+            case "value": element.Value = ParseDesignDouble(value, property); break;
+            case "cycle":
+                if (!TryParseBoolean(value, out bool include)) throw new FormatException("Use 'on' or 'off' for cycle.");
+                element.IncludeInBackgroundCycle = include;
+                break;
+            default:
+                throw new ArgumentException("Properties: x, y, width, height, zindex, text, foreground, background, border, borderthickness, corner, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, cycle.");
         }
     }
 
@@ -250,6 +327,29 @@ public sealed class Processor
             throw new FormatException($"{property} must be a finite number.");
         return parsed;
     }
+
+    private static int ParseDesignInteger(string value, string property)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+            throw new FormatException($"{property} must be an integer.");
+        return parsed;
+    }
+
+    private static bool TryParseDesignKind(string value, out DesignKind kind)
+    {
+        string normalized = value.Replace("-", string.Empty).Replace("_", string.Empty);
+        if (normalized.Equals("textblock", StringComparison.OrdinalIgnoreCase)) normalized = "Text";
+        if (normalized.Equals("scroll", StringComparison.OrdinalIgnoreCase) || normalized.Equals("scrollviewer", StringComparison.OrdinalIgnoreCase)) normalized = "ScrollView";
+        if (normalized.Equals("ellipse", StringComparison.OrdinalIgnoreCase)) normalized = "Circle";
+        if (normalized.Equals("imageview", StringComparison.OrdinalIgnoreCase)) normalized = "Image";
+        if (normalized.Equals("tri", StringComparison.OrdinalIgnoreCase)) normalized = "Triangle";
+        if (normalized.Equals("dropdown", StringComparison.OrdinalIgnoreCase)) normalized = "ComboBox";
+        if (normalized.Equals("list", StringComparison.OrdinalIgnoreCase)) normalized = "ListBox";
+        return Enum.TryParse(normalized, true, out kind) && Enum.IsDefined(typeof(DesignKind), kind);
+    }
+
+    private static string DesignKindsText() =>
+        "rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider, panel";
 
     private string ExecuteDesignImage(List<string> args)
     {
@@ -289,7 +389,7 @@ public sealed class Processor
             case "cycle":
                 if (args.Count != 3 || !TryParseBoolean(args[2], out bool include))
                     return "Usage: design image cycle <name> <on|off>";
-                ImageDesign? cycleImage = profile.FindImageDesign(args[1]);
+                DesignElement? cycleImage = profile.FindImageDesign(args[1]);
                 if (cycleImage is null) return $"design image: '{args[1]}' is not an imported image.";
                 cycleImage.IncludeInBackgroundCycle = include;
                 _librarian.NotifyProfileChanged();
@@ -297,7 +397,7 @@ public sealed class Processor
 
             case "background":
                 if (args.Count != 2) return "Usage: design image background <name>";
-                ImageDesign? background = profile.FindImageDesign(args[1]);
+                DesignElement? background = profile.FindImageDesign(args[1]);
                 if (background is null || string.IsNullOrWhiteSpace(background.ImagePath) || !File.Exists(background.ImagePath))
                     return $"design image: '{args[1]}' is not a usable imported image.";
                 if (SetBackgroundRequested is null) return "design image: background selection is unavailable.";
@@ -310,7 +410,7 @@ public sealed class Processor
 
             case "remove":
                 if (args.Count != 2) return "Usage: design image remove <name>";
-                if (!profile.RemoveImageDesign(args[1], out ImageDesign? removed))
+                if (!profile.RemoveImageDesign(args[1], out DesignElement? removed))
                     return $"design image: '{args[1]}' is not an imported image.";
                 ImageAssetStore.DeleteIfUnused(removed!.ImagePath, _librarian.Children.OfType<Profile>());
                 _librarian.NotifyProfileChanged();
@@ -340,7 +440,7 @@ public sealed class Processor
         string? importedPath = null;
         try
         {
-            ImageDesign? existing = profile.FindImageDesign(name);
+            DesignElement? existing = profile.FindImageDesign(name);
             string oldPath = existing?.ImagePath ?? string.Empty;
             bool wasSelectedBackground = existing is not null &&
                 string.Equals(profile.BackgroundImagePath, oldPath, StringComparison.OrdinalIgnoreCase);
@@ -392,7 +492,7 @@ public sealed class Processor
         if (string.IsNullOrWhiteSpace(name)) return "design image: an image name is required.";
         try { Data.ValidateName(name); }
         catch (ArgumentException ex) { return $"design image: {ex.Message}"; }
-        ImageDesign? existing = profile.FindImageDesign(name);
+        DesignElement? existing = profile.FindImageDesign(name);
         if (existing is not null) return null; // Existing image designs can be replaced.
         bool occupied = profile.Children.Any(item =>
             string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase) ||
@@ -692,7 +792,10 @@ public sealed class Processor
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
             "Editor: vim <filename> (Normal / Insert / :command modes)",
-            "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick; design set <name> <property> <value>",
+            "Designs: design list | add <name> <type> [text] | duplicate <name> <new-name> | remove <name> | set <name> <property> <value>",
+            "Design types: rectangle, circle, triangle, diamond, line, text, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider, panel.",
+            "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick.",
+            "Instant search: instant-search [on|off|toggle|status] (aliases: instantsearch, isearch).",
             "Use quotes around arguments containing spaces. Use ; to chain commands and > or >> to redirect output.");
     }
 
@@ -719,7 +822,8 @@ public sealed class Processor
             "ls" => "ls [-al] [path]\nLists virtual directory entries. -a includes dotfiles; -l shows type and content size.",
             "echo" => "echo [text ...]\nWrites its arguments to the terminal. Combine with > or >> to create/overwrite or append to a virtual file.",
             "vim" => "vim <filename>\nOpens a virtual file in the Vim-style editor. Use i to insert, Esc for Normal mode, :w to save, :q to quit, and :wq to save and quit. New files are created on :w.",
-            "design" => "design image list\nLists imported image assets. import <name> <path> imports from a path; pick <name> opens the native file picker; paste <name> imports an image/file/path from the clipboard; cycle <name> on|off controls background cycling; background <name> selects it; remove <name> removes the profile reference; background-import <path> imports and selects a wallpaper; background-pick opens the file picker for a wallpaper.\ndesign set <name> <property> <value> changes image position/size/order: x, y, width, height, zindex, opacity, cycle.",
+            "design" => "list shows profile-owned visuals. add <name> <type> [text] creates one; duplicate <name> <new-name> copies it; remove <name> deletes it; set <name> <property> <value> changes x/left, y/top, width, height, z/zindex, text, foreground/fg, background/fill, border/stroke, borderthickness/stroke-width, corner/cornerradius, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, or cycle. Supported types: rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider and panel.\nimage list|import|pick|paste|cycle|background|remove|background-import|background-pick manages imported images and profile wallpapers.",
+            "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
             _ => $"No manual entry for '{args[0]}'."
         };
     }

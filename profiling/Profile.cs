@@ -7,34 +7,72 @@ namespace navigationshurely.profiling;
 /// <summary>A named profile directory containing each surface's .config file.</summary>
 public sealed class Profile : StorageFacility
 {
-    private readonly List<ImageDesign> _imageDesigns = new();
 
     /// <summary>The profile's currently selected background. Full file paths or builtin:&lt;asset&gt; tokens are supported.</summary>
     public string BackgroundImagePath { get; set; } = string.Empty;
 
-    public IReadOnlyList<ImageDesign> ImageDesigns => _imageDesigns;
+    /// <summary>All custom visuals owned by this profile, stored as virtual filesystem children.</summary>
+    public IReadOnlyList<DesignElement> Designs => Children.OfType<DesignElement>().ToList();
 
-    public ImageDesign? FindImageDesign(string name) => _imageDesigns.FirstOrDefault(image =>
-        string.Equals(image.Name, name, StringComparison.OrdinalIgnoreCase));
+    /// <summary>Image-only projection retained for wallpaper/background-cycle workflows.</summary>
+    public IReadOnlyList<DesignElement> ImageDesigns => Designs.Where(item => item.Kind == DesignKind.Image).ToList();
+
+    public DesignElement? FindDesign(string name) => Designs.FirstOrDefault(item =>
+        string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    public DesignElement? FindImageDesign(string name)
+    {
+        DesignElement? found = FindDesign(name);
+        return found?.Kind == DesignKind.Image ? found : null;
+    }
+
+    public string AddDesign(DesignElement design)
+    {
+        ArgumentNullException.ThrowIfNull(design);
+        if (FindDesign(design.Name) != null) return $"design: '{design.Name}' already exists.";
+        try { AddData(design); return string.Empty; }
+        catch (Exception ex) { return $"design: {ex.Message}"; }
+    }
+
+    public bool RemoveDesign(string name, out DesignElement? removed)
+    {
+        removed = FindDesign(name);
+        return removed is not null && RemoveData(removed);
+    }
+
+    public override void AddData(Data item)
+    {
+        if (item is DesignElement design)
+        {
+            DesignElement? existing = FindDesign(design.Name);
+            if (existing is not null && !ReferenceEquals(existing, design))
+                throw new InvalidOperationException($"A design named '{design.Name}' already exists in this profile.");
+        }
+        base.AddData(item);
+    }
 
     public void SetImageDesign(string name, string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         Data.ValidateName(name);
-        ImageDesign? existing = FindImageDesign(name);
-        if (existing is null)
+        DesignElement? existing = FindDesign(name);
+        if (existing is not null)
         {
-            _imageDesigns.Add(new ImageDesign { Name = name, ImagePath = path });
+            if (existing.Kind != DesignKind.Image)
+                throw new InvalidOperationException($"'{name}' already exists and is not an image design.");
+            existing.ImagePath = path;
             return;
         }
-        existing.ImagePath = path;
+        var image = new DesignElement(name, DesignKind.Image) { ImagePath = path };
+        string result = AddDesign(image);
+        if (!string.IsNullOrEmpty(result)) throw new InvalidOperationException(result);
     }
 
-    public bool RemoveImageDesign(string name, out ImageDesign? removed)
+    public bool RemoveImageDesign(string name, out DesignElement? removed)
     {
         removed = FindImageDesign(name);
-        return removed is not null && _imageDesigns.Remove(removed);
+        return removed is not null && RemoveData(removed);
     }
 
     public Profile(string name) : this(name, true) { }
@@ -52,7 +90,6 @@ public sealed class Profile : StorageFacility
     public void ResetToDefaults()
     {
         foreach (Data item in Children.ToList()) RemoveData(item);
-        _imageDesigns.Clear();
         BackgroundImagePath = string.Empty;
         foreach (UserInterface control in Enum.GetValues(typeof(UserInterface))) AddData(new Config(control));
     }

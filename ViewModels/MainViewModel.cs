@@ -62,6 +62,8 @@ public partial class MainViewModel : ViewModelBase
     private readonly Dictionary<string, Bitmap> _backgroundCache = new();
     private readonly SettingsGuy _settingsGuy;
     private readonly AppSettings _appSettings;
+    private bool _instantSearchEnabled;
+    private string? _lastInstantSearchDraft;
     private readonly AdminSecurityService _adminSecurityService;
     private bool _adminUnlockAcceptedForCurrentCommand;
     private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
@@ -350,6 +352,7 @@ public partial class MainViewModel : ViewModelBase
         _settingsGuy = new SettingsGuy();
         AppSettings savedSettings = _settingsGuy.loAd();
         _appSettings = savedSettings;
+        _instantSearchEnabled = savedSettings.InstantSearchEnabled;
 
         // Terminal storage is independent of Bible preferences. The profile store
         // owns its own atomic snapshot so shell files cannot corrupt settings.json.
@@ -428,13 +431,23 @@ public partial class MainViewModel : ViewModelBase
         SetBackgroundImage();
     }
 
-    public TerminalViewModel CreateTerminalViewModel() => new(_profileManager, _adminSecurityService);
+    public TerminalViewModel CreateTerminalViewModel()
+    {
+        var terminal = new TerminalViewModel(_profileManager, _adminSecurityService, _instantSearchEnabled);
+        terminal.InstantSearchChanged += SetInstantSearchEnabled;
+        return terminal;
+    }
+
+    public bool InstantSearchEnabled => _instantSearchEnabled;
 
     public Config GetLayoutConfig(UserInterface control) =>
         _profileManager.CurrentProfile.GetControlConfig(control);
 
-    public IReadOnlyList<ImageDesign> CurrentImageDesigns =>
+    public IReadOnlyList<DesignElement> CurrentImageDesigns =>
         _profileManager.CurrentProfile.ImageDesigns;
+
+    public IReadOnlyList<DesignElement> CurrentDesigns =>
+        _profileManager.CurrentProfile.Designs;
 
     public void SetLayoutEditing(bool editing)
     {
@@ -624,15 +637,73 @@ public partial class MainViewModel : ViewModelBase
             {
                 _navigator.ProcessCommand(command);
                 commandWasProcessedByNavigator = true;
+                RunInstantSearchIfNeeded();
             }
         }
 
+        RunInstantSearchIfNeeded();
         InterfaceUpdate(commandWasProcessedByNavigator);
 
         // Only complete commands are written. Partial input and transient
         // search/UI state are deliberately not persisted.
         if (commandWasProcessedByNavigator)
             SaveSettings();
+    }
+
+    private void SetInstantSearchEnabled(bool enabled)
+    {
+        if (_instantSearchEnabled == enabled)
+        {
+            _appSettings.InstantSearchEnabled = enabled;
+            return;
+        }
+
+        _instantSearchEnabled = enabled;
+        _appSettings.InstantSearchEnabled = enabled;
+        _lastInstantSearchDraft = null;
+        OnPropertyChanged(nameof(InstantSearchEnabled));
+        SaveSettings();
+
+        if (enabled)
+        {
+            RunInstantSearchIfNeeded();
+            InterfaceUpdate(commandWasProcessedByNavigator: true);
+        }
+        else
+        {
+            _linguist.MarkInstantSearchCompleted();
+            UpdateSearchHintsAndPromptVisibility();
+        }
+    }
+
+    private void RunInstantSearchIfNeeded()
+    {
+        if (!_instantSearchEnabled ||
+            _linguist.getState() is not (State.Query or State.Filter) ||
+            !_linguist.CanRunSearchImmediately)
+            return;
+
+        string draft = _linguist.CurrentSearchDraft;
+        if (string.IsNullOrWhiteSpace(draft) ||
+            string.Equals(draft, _lastInstantSearchDraft, StringComparison.Ordinal))
+            return;
+
+        try
+        {
+            _navigator.ProcessCommand(new Command
+            {
+                Mode = State.Query,
+                Quantity = 0,
+                Direction = Direct.Absolute,
+                SearchText = draft
+            });
+            _linguist.MarkInstantSearchCompleted();
+            _lastInstantSearchDraft = draft;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Instant search could not process the current search draft: {ex}");
+        }
     }
 
     public void Introduction()
@@ -729,7 +800,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnPressEnterVisibilityChanged(bool visible)
     {
-        _enterVisible = visible;
+        _enterVisible = visible && !_instantSearchEnabled;
         UpdateSearchHintsAndPromptVisibility();
     }
 
@@ -895,6 +966,7 @@ public partial class MainViewModel : ViewModelBase
         _appSettings.LastTranslationNumber = _database.TranslationNumber();
         _appSettings.LastPreferredLayout = IsClassicLayout ? 1 : 0;
         _appSettings.LastOptionsHint = _optionsVisible;
+        _appSettings.InstantSearchEnabled = _instantSearchEnabled;
         _appSettings.LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex];
         _appSettings.LastMarks = _navigator.BookMarks()
             .ToDictionary(
@@ -1270,6 +1342,11 @@ public partial class MainViewModel : ViewModelBase
                     if (refreshCommand is not null)
                         _navigator.ProcessCommand(refreshCommand);
 
+                    // Removing a filter can request a refresh even when the
+                    // resulting text matches an earlier draft, so invalidate
+                    // the de-duplication key before rerunning the live query.
+                    _lastInstantSearchDraft = null;
+                    RunInstantSearchIfNeeded();
                     InterfaceUpdate();
                 }
                 break;
