@@ -347,6 +347,7 @@ public partial class MainViewModel : ViewModelBase
     public event Action? ExitRequested;
     public event Action? AdminTerminalOpenRequested;
     public event Action? ProfileChanged;
+    public event Action<State>? NavigationAnimationRequested;
 
     public MainViewModel()
     {
@@ -365,7 +366,7 @@ public partial class MainViewModel : ViewModelBase
         IsClassicLayout = savedSettings.LastPreferredLayout == 1;
         _optionsVisible = savedSettings.LastOptionsHint;
 
-        _aliasCatalogue = new AliasCatalogue();
+        _aliasCatalogue = new AliasCatalogue(savedSettings.AliasOverrides);
         _inputHandler = new InputHandler();
         _linguist = new Linguist(_aliasCatalogue);
         _database = BibleDatabase.Master(savedSettings.LastTranslationNumber);
@@ -439,7 +440,14 @@ public partial class MainViewModel : ViewModelBase
             _profileManager,
             _adminSecurityService,
             _instantSearchEnabled,
-            _scrollWheelNavigationEnabled);
+            _scrollWheelNavigationEnabled,
+            adminPrivilegeCheck: () => _adminSecurityService.IsAdminVerifiedForCurrentUser,
+            currentVerseReferenceProvider: () => _navigator.VerseEncodedNumber(),
+            verseReferenceFormatter: FormatBibleReference,
+            aliasReferenceLookup: alias => _aliasCatalogue.TryResolve(alias, out int reference) ? reference : null,
+            aliasForVerseLookup: reference => _aliasCatalogue.FindAlias(reference),
+            aliasAssignmentHandler: AssignAlias,
+            aliasRemovalHandler: RemoveAlias);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
         terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
         return terminal;
@@ -468,6 +476,7 @@ public partial class MainViewModel : ViewModelBase
             Direction = verticalDelta > 0 ? Direct.Up : Direct.Down,
             Quantity = steps
         });
+        NavigationAnimationRequested?.Invoke(state);
 
         InterfaceUpdate(commandWasProcessedByNavigator: true);
         SaveSettings();
@@ -482,6 +491,8 @@ public partial class MainViewModel : ViewModelBase
 
     public IReadOnlyList<DesignElement> CurrentDesigns =>
         _profileManager.CurrentProfile.Designs;
+
+    public Profile CurrentProfile => _profileManager.CurrentProfile;
 
     public void SetLayoutEditing(bool editing)
     {
@@ -524,6 +535,68 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(GuidedHudSurfaceIsVisible));
         ProfileChanged?.Invoke();
         SaveProfiles();
+    }
+
+    private string FormatBibleReference(int encodedReference)
+    {
+        int bookId = encodedReference / 1_000_000;
+        int chapter = (encodedReference / 1_000) % 1_000;
+        int verseNumber = encodedReference % 1_000;
+        return $"{Verse.GetBookTitle(bookId, _database.TranslationNumber())} {chapter}:{verseNumber}";
+    }
+
+    private void AssignAlias(string alias, int encodedReference)
+    {
+        AliasOverrides? previousOverrides = _appSettings.AliasOverrides;
+        bool aliasPreviouslyExisted = _aliasCatalogue.TryResolve(alias, out int previousAliasReference);
+        string? previousTargetAlias = _aliasCatalogue.FindAlias(encodedReference);
+        if (!_aliasCatalogue.SetAlias(alias, encodedReference))
+            throw new InvalidOperationException("The alias could not be assigned to that verse.");
+
+        try
+        {
+            PersistAliasCatalogueChange(previousOverrides);
+        }
+        catch
+        {
+            _aliasCatalogue.RemoveAlias(alias);
+            if (aliasPreviouslyExisted)
+                _aliasCatalogue.SetAlias(alias, previousAliasReference);
+            if (!string.IsNullOrWhiteSpace(previousTargetAlias) &&
+                !string.Equals(previousTargetAlias, alias, StringComparison.OrdinalIgnoreCase))
+                _aliasCatalogue.SetAlias(previousTargetAlias, encodedReference);
+            _appSettings.AliasOverrides = previousOverrides;
+            throw;
+        }
+
+        InterfaceUpdate();
+    }
+
+    private void RemoveAlias(string alias)
+    {
+        AliasOverrides? previousOverrides = _appSettings.AliasOverrides;
+        if (!_aliasCatalogue.TryResolve(alias, out int previousReference) || !_aliasCatalogue.RemoveAlias(alias))
+            throw new InvalidOperationException("The alias no longer exists.");
+
+        try
+        {
+            PersistAliasCatalogueChange(previousOverrides);
+        }
+        catch
+        {
+            _aliasCatalogue.SetAlias(alias, previousReference);
+            _appSettings.AliasOverrides = previousOverrides;
+            throw;
+        }
+
+        InterfaceUpdate();
+    }
+
+    private void PersistAliasCatalogueChange(AliasOverrides? previousOverrides)
+    {
+        UpdateSettingsSnapshot();
+        _appSettings.AliasOverrides = _aliasCatalogue.ExportOverrides(previousOverrides);
+        _settingsGuy.saVe(_appSettings);
     }
 
     private void RefreshProfileBrushes()
@@ -670,6 +743,7 @@ public partial class MainViewModel : ViewModelBase
             if (command != null && !adminUnlockAccepted)
             {
                 _navigator.ProcessCommand(command);
+                NavigationAnimationRequested?.Invoke(command.Mode);
                 commandWasProcessedByNavigator = true;
                 RunInstantSearchIfNeeded();
             }
@@ -739,6 +813,7 @@ public partial class MainViewModel : ViewModelBase
                 Direction = Direct.Absolute,
                 SearchText = draft
             });
+            NavigationAnimationRequested?.Invoke(State.Query);
             _linguist.MarkInstantSearchCompleted();
             _lastInstantSearchDraft = draft;
         }
@@ -1321,6 +1396,7 @@ public partial class MainViewModel : ViewModelBase
         {
             case Verse clickedVerse:
                 _navigator.SetCurrentVerse(clickedVerse);
+                NavigationAnimationRequested?.Invoke(State.V);
                 InterfaceUpdate();
                 SaveSettings();
                 break;
@@ -1333,6 +1409,7 @@ public partial class MainViewModel : ViewModelBase
                     Quantity = clickedBook.BookId,
                     Direction = Direct.Absolute
                 });
+                NavigationAnimationRequested?.Invoke(State.B);
                 InterfaceUpdate(commandWasProcessedByNavigator: true);
                 SaveSettings();
                 break;
@@ -1346,6 +1423,7 @@ public partial class MainViewModel : ViewModelBase
                     if (command is not null)
                     {
                         _navigator.ProcessCommand(command);
+                        NavigationAnimationRequested?.Invoke(command.Mode);
                         InterfaceUpdate(commandWasProcessedByNavigator: true);
                         SaveSettings();
                         break;
@@ -1358,6 +1436,7 @@ public partial class MainViewModel : ViewModelBase
             case AliasSuggestion clickedAlias:
                 if (_navigator.SetCurrentVerseByAlias(clickedAlias.Alias))
                 {
+                    NavigationAnimationRequested?.Invoke(State.S);
                     _linguist.ClearSuggestionInput();
                     InterfaceUpdate();
                     SaveSettings();
@@ -1383,7 +1462,10 @@ public partial class MainViewModel : ViewModelBase
                 {
                     Command? refreshCommand = _linguist.TakeCommand();
                     if (refreshCommand is not null)
+                    {
                         _navigator.ProcessCommand(refreshCommand);
+                        NavigationAnimationRequested?.Invoke(refreshCommand.Mode);
+                    }
 
                     // Removing a filter can request a refresh even when the
                     // resulting text matches an earlier draft, so invalidate

@@ -16,6 +16,7 @@ using navigationshurely.ViewModels;
 using navigationshurely.layout;
 using navigationshurely.profiling;
 using navigationshurely.terminal;
+using navigationshurely.normalmodels;
 
 namespace navigationshurely.Views;
 
@@ -24,6 +25,7 @@ public partial class MainWindow : Window
     private HelpWindow? _helpWindow;
     private LayoutManager? _layoutManager;
     private CustomDesignRenderer? _designRenderer;
+    private readonly ControlAnimator _controlAnimator = new();
 
     public MainWindow()
     {
@@ -177,6 +179,7 @@ public partial class MainWindow : Window
         vm.ExitRequested += OnExitRequested;
         vm.AdminTerminalOpenRequested += OnAdminTerminalOpenRequested;
         vm.ProfileChanged += OnProfileChanged;
+        vm.NavigationAnimationRequested += OnNavigationAnimationRequested;
         _layoutManager = new LayoutManager(
             MainCanvas,
             new Dictionary<UserInterface, Control>
@@ -216,6 +219,58 @@ public partial class MainWindow : Window
         RefreshProfileDesigns(vm);
         vm.Introduction();
       }
+    }
+
+    private void OnNavigationAnimationRequested(State mode)
+    {
+        if (DataContext is not MainViewModel viewModel)
+            return;
+
+        string trigger = mode.ToString();
+        foreach (AnimationRule rule in viewModel.CurrentProfile.AnimationRules)
+        {
+            if (!rule.Trigger.Equals("all", StringComparison.OrdinalIgnoreCase) &&
+                !rule.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            IEnumerable<Control> targets = rule.Target.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? GetAllAnimationTargets()
+                : new[] { FindAnimationTarget(rule.Target) }.Where(control => control is not null).Cast<Control>();
+
+            foreach (Control target in targets)
+                _controlAnimator.Animate(target, rule.Effect, rule.DurationMs);
+        }
+    }
+
+    private IEnumerable<Control> GetAllAnimationTargets()
+    {
+        Control[] builtIn =
+        [TitleBox, TranslationBox, VerseBox, frequencyBox, aliasBox, ModeBox,
+         rightListBorder, bottomListBorder, guidedHudRegion, searchBorder, BufferBoxBorder];
+        return _designRenderer is null
+            ? builtIn
+            : builtIn.Concat(_designRenderer.RenderedElements).Distinct();
+    }
+
+    private Control? FindAnimationTarget(string target)
+    {
+        string key = target.Replace("_", string.Empty).Replace("-", string.Empty);
+        Control? builtIn = key.ToLowerInvariant() switch
+        {
+            "titlebox" => TitleBox,
+            "translationbox" => TranslationBox,
+            "versebox" => VerseBox,
+            "frequencybox" => frequencyBox,
+            "aliasbox" => aliasBox,
+            "modebox" => ModeBox,
+            "rightlist" => rightListBorder,
+            "bottomlist" => bottomListBorder,
+            "guidedhud" => guidedHudRegion,
+            "guidedsearchbox" => searchBorder,
+            "bufferbox" => BufferBoxBorder,
+            _ => null
+        };
+        return builtIn ?? _designRenderer?.Find(target);
     }
 
     private void OnHelpRequested()
@@ -291,6 +346,7 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, System.EventArgs e)
     {
         AdminTerminalPanel.BackgroundImageRequested -= OnTerminalBackgroundImageRequested;
+        _controlAnimator.Dispose();
         _designRenderer?.Dispose();
         _designRenderer = null;
         if (DataContext is MainViewModel vm)
@@ -301,6 +357,7 @@ public partial class MainWindow : Window
             vm.ExitRequested -= OnExitRequested;
             vm.AdminTerminalOpenRequested -= OnAdminTerminalOpenRequested;
             vm.ProfileChanged -= OnProfileChanged;
+            vm.NavigationAnimationRequested -= OnNavigationAnimationRequested;
             vm.SaveSettings();
             vm.ReleaseResources();
         }

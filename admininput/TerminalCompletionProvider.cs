@@ -14,7 +14,7 @@ public sealed class TerminalCompletionProvider
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
         "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
-        "instant-search", "instantsearch", "isearch", "scrollwheel", "scroll-wheel", "wheel"
+        "instant-search", "instantsearch", "isearch", "scrollwheel", "scroll-wheel", "wheel", "animate", "alias"
     ];
 
     private readonly Librarian _librarian;
@@ -42,6 +42,46 @@ public sealed class TerminalCompletionProvider
             previous.Equals("import", StringComparison.OrdinalIgnoreCase) ||
             previous.Equals("background-import", StringComparison.OrdinalIgnoreCase))
             return _librarian.CompletePaths(partial);
+
+        if (words.Length == 1 && words[0].Equals("alias", StringComparison.OrdinalIgnoreCase))
+            return Match(partial, "this", "remove");
+
+        if (words.Length == 1 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase))
+            return Match(partial, "add", "list", "remove", "clear");
+
+        if (words.Length == 2 && words[0].Equals("alias", StringComparison.OrdinalIgnoreCase) &&
+            words[1].Equals("remove", StringComparison.OrdinalIgnoreCase))
+            return Array.Empty<string>();
+
+        if (words.Length == 2 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
+            words[1].Equals("add", StringComparison.OrdinalIgnoreCase))
+        {
+            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
+                .Concat(_librarian.CurrentProfile.Designs.Select(item => item.Name));
+            return targets.Where(value => value.StartsWith(partial, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+
+        if (words.Length == 2 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
+            (words[1].Equals("remove", StringComparison.OrdinalIgnoreCase) ||
+             words[1].Equals("clear", StringComparison.OrdinalIgnoreCase)))
+        {
+            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
+                .Concat(_librarian.CurrentProfile.Designs.Select(item => item.Name));
+            return targets.Where(value => value.StartsWith(partial, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+
+        if (words.Length == 3 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
+            words[1].Equals("add", StringComparison.OrdinalIgnoreCase))
+            return Match(partial, "all", "b", "c", "v", "s", "query", "filter", "choice");
+
+        if (words.Length == 3 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
+            (words[1].Equals("remove", StringComparison.OrdinalIgnoreCase) ||
+             words[1].Equals("clear", StringComparison.OrdinalIgnoreCase)))
+            return Match(partial, "all", "b", "c", "v", "s", "query", "filter", "choice");
+
+        if (words.Length == 4 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
+            words[1].Equals("add", StringComparison.OrdinalIgnoreCase))
+            return Match(partial, "fade", "pulse", "zoom", "slide-left", "slide-right", "bounce", "rotate");
 
         if (words.Length >= 1 &&
             (words[0].Equals("instant-search", StringComparison.OrdinalIgnoreCase) ||

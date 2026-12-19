@@ -365,8 +365,7 @@
                 <TextBlock
                     x:Name="aliasBox"
                     Canvas.Left="100"
-                    Canvas.Top="1050"
-                    Width="1920"
+                    Canvas.Top="1060"
                     FontFamily="Consolas"
                     FontSize="17"
                     FontWeight="Bold"

@@ -11,11 +11,50 @@ public sealed class Profile : StorageFacility
     /// <summary>The profile's currently selected background. Full file paths or builtin:&lt;asset&gt; tokens are supported.</summary>
     public string BackgroundImagePath { get; set; } = string.Empty;
 
+    /// <summary>Distinguishes an intentionally cleared animation set from an older snapshot without animation support.</summary>
+    public bool AnimationDefaultsInitialized { get; private set; }
+
+    internal void MarkAnimationDefaultsInitialized(bool value) => AnimationDefaultsInitialized = value;
+
+    public IReadOnlyList<AnimationRule> AnimationRules => Children.OfType<AnimationRule>().ToList();
+
     /// <summary>All custom visuals owned by this profile, stored as virtual filesystem children.</summary>
     public IReadOnlyList<DesignElement> Designs => Children.OfType<DesignElement>().ToList();
 
     /// <summary>Image-only projection retained for wallpaper/background-cycle workflows.</summary>
     public IReadOnlyList<DesignElement> ImageDesigns => Designs.Where(item => item.Kind == DesignKind.Image).ToList();
+
+    public AnimationRule? FindAnimationRule(string target, string trigger) => AnimationRules.FirstOrDefault(rule =>
+        string.Equals(rule.Target, target, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(rule.Trigger, trigger, StringComparison.OrdinalIgnoreCase));
+
+    public void SetAnimationRule(AnimationRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        AnimationRule? existing = FindAnimationRule(rule.Target, rule.Trigger);
+        if (existing is not null) RemoveData(existing);
+        AddData(rule);
+        AnimationDefaultsInitialized = true;
+    }
+
+    public bool RemoveAnimationRule(string target, string? trigger = null)
+    {
+        List<AnimationRule> matches = AnimationRules.Where(rule =>
+            string.Equals(rule.Target, target, StringComparison.OrdinalIgnoreCase) &&
+            (trigger is null || string.Equals(rule.Trigger, trigger, StringComparison.OrdinalIgnoreCase))).ToList();
+        foreach (AnimationRule rule in matches) RemoveData(rule);
+        AnimationDefaultsInitialized = true;
+        return matches.Count > 0;
+    }
+
+    /// <summary>Applies factory list animations only for new profiles or legacy snapshots.</summary>
+    internal void EnsureDefaultAnimations()
+    {
+        if (AnimationDefaultsInitialized) return;
+        AddData(new AnimationRule("rightlist", "all", "fade", 220));
+        AddData(new AnimationRule("bottomlist", "all", "fade", 180));
+        AnimationDefaultsInitialized = true;
+    }
 
     public DesignElement? FindDesign(string name) => Designs.FirstOrDefault(item =>
         string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -92,5 +131,7 @@ public sealed class Profile : StorageFacility
         foreach (Data item in Children.ToList()) RemoveData(item);
         BackgroundImagePath = string.Empty;
         foreach (UserInterface control in Enum.GetValues(typeof(UserInterface))) AddData(new Config(control));
+        AnimationDefaultsInitialized = false;
+        EnsureDefaultAnimations();
     }
 }

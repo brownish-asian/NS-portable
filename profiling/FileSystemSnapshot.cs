@@ -17,9 +17,11 @@ public sealed class FileSystemEntrySnapshot
     public string Content { get; set; } = string.Empty;
     public string ConfigIdentifier { get; set; } = string.Empty;
     public string ProfileBackgroundImagePath { get; set; } = string.Empty;
+    public bool AnimationDefaultsInitialized { get; set; }
     public List<ImageDesignSnapshot> ImageDesigns { get; set; } = new();
     public List<FileSystemEntrySnapshot> Children { get; set; } = new();
     public DesignElementSnapshot? Design { get; set; }
+    public AnimationRuleSnapshot? Animation { get; set; }
 }
 
 public sealed class ImageDesignSnapshot
@@ -58,4 +60,13 @@ public sealed class DesignElementSnapshot
     public string ShadowColor { get; set; } = "#99000000";
     public string ImagePath { get; set; } = string.Empty;
     public bool IncludeInBackgroundCycle { get; set; }
+}
+
+/// <summary>JSON-safe state for a profile animation rule.</summary>
+public sealed class AnimationRuleSnapshot
+{
+    public string Target { get; set; } = string.Empty;
+    public string Trigger { get; set; } = string.Empty;
+    public string Effect { get; set; } = string.Empty;
+    public int DurationMs { get; set; } = 350;
 }

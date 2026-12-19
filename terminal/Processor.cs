@@ -5,6 +5,7 @@ using System.IO;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using navigationshurely.admininput;
+using navigationshurely.data;
 using navigationshurely.layout;
 using navigationshurely.profiling;
 
@@ -19,6 +20,18 @@ public sealed class Processor
     private readonly Func<string> _historyProvider;
     private bool _stopProcessing;
     private string _response = string.Empty;
+    private sealed record PendingAliasChange(string Alias, int TargetReference, bool IsRemoval);
+    private PendingAliasChange? _pendingAliasChange;
+
+    // Bible data stays outside the terminal parser; MainViewModel supplies these
+    // callbacks and persists the compact alias override after confirmation.
+    public Func<bool>? AdminPrivilegeCheck { get; set; }
+    public Func<int>? CurrentVerseReferenceProvider { get; set; }
+    public Func<int, string>? VerseReferenceFormatter { get; set; }
+    public Func<string, int?>? AliasReferenceLookup { get; set; }
+    public Func<int, string?>? AliasForVerseLookup { get; set; }
+    public Action<string, int>? AliasAssignmentHandler { get; set; }
+    public Action<string>? AliasRemovalHandler { get; set; }
 
     public event Action? ExitTerminal;
     public event Action? ClearTerminal;
@@ -82,6 +95,13 @@ public sealed class Processor
     private string ProcessStatement(List<Token> tokens)
     {
         if (tokens.Count == 0) return string.Empty;
+        if (_pendingAliasChange != null)
+        {
+            // The confirmation must be the only statement in this submission;
+            // never let a trailing semicolon chain run after approving it.
+            _stopProcessing = true;
+            return HandlePendingAliasConfirmation(tokens);
+        }
         int redirect = tokens.FindIndex(x => x.Type is TokenType.OutputRedirect or TokenType.AppendRedirect);
         if (redirect >= 0)
         {
@@ -168,6 +188,8 @@ public sealed class Processor
                 return "Entering free-move layout editor...";
             case "vim": return ExecuteVim(args);
             case "design": return ExecuteDesign(args);
+            case "animate": return ExecuteAnimate(args);
+            case "alias": return ExecuteAlias(args);
             case "instant-search": case "instantsearch": case "isearch":
                 return ExecuteFeatureToggle(args, "instant search", InstantSearchEnabled, value =>
                 {
@@ -787,6 +809,164 @@ public sealed class Processor
         catch (Exception ex) { return $"colour: {ex.Message}"; }
     }
 
+    private string ExecuteAnimate(List<string> args)
+    {
+        Profile profile = _librarian.CurrentProfile;
+        if (args.Count == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Count > 1) return "Usage: animate list";
+            return profile.AnimationRules.Count == 0
+                ? "No navigation animations configured."
+                : string.Join(Environment.NewLine, profile.AnimationRules.Select(rule =>
+                    $"{rule.Target} on {rule.Trigger} -> {rule.Effect} ({rule.DurationMs}ms)"));
+        }
+
+        string action = args[0].ToLowerInvariant();
+        if (action is "remove" or "clear")
+        {
+            if (args.Count is not (2 or 3))
+                return "Usage: animate remove <target> [trigger]";
+            bool removed = profile.RemoveAnimationRule(args[1], args.Count == 3 ? args[2] : null);
+            return removed ? "animate: rule(s) removed." : "animate: no matching rule was found.";
+        }
+
+        if (action != "add" || args.Count is not (4 or 5))
+            return "Usage: animate add <target|all> <trigger|all> <fade|pulse|zoom|slide-left|slide-right|bounce|rotate> [duration-ms]";
+
+        string target = args[1].Trim();
+        string trigger = args[2].ToLowerInvariant();
+        string effect = args[3].ToLowerInvariant();
+        bool validTarget = target.Equals("all", StringComparison.OrdinalIgnoreCase) ||
+            IsBuiltInAnimationTarget(target) || profile.FindDesign(target) != null;
+        if (!validTarget)
+            return $"animate: target '{target}' is not a built-in control or named custom design.";
+
+        if (trigger != "all" && !Enum.GetNames(typeof(navigationshurely.normalmodels.State))
+                .Any(name => name.Equals(trigger, StringComparison.OrdinalIgnoreCase)))
+            return "animate: trigger must be all, b, c, v, s, query, filter or choice.";
+
+        if (!AnimationRule.Effects.Contains(effect, StringComparer.Ordinal))
+            return "animate: effects are fade, pulse, zoom, slide-left, slide-right, bounce and rotate.";
+
+        int duration = 350;
+        if (args.Count == 5 &&
+            (!int.TryParse(args[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out duration) || duration is < 50 or > 10000))
+            return "animate: duration must be an integer from 50 to 10000 milliseconds.";
+
+        try
+        {
+            profile.SetAnimationRule(new AnimationRule(target, trigger, effect, duration));
+            return $"animate: {target} will {effect} after {trigger} navigation commands ({duration}ms).";
+        }
+        catch (Exception ex)
+        {
+            return $"animate: {ex.Message}";
+        }
+    }
+
+    private static bool IsBuiltInAnimationTarget(string value)
+    {
+        string[] names =
+        ["titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox",
+         "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox"];
+        return names.Contains(value.Replace("_", string.Empty).Replace("-", string.Empty), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private string ExecuteAlias(List<string> args)
+    {
+        if (AdminPrivilegeCheck?.Invoke() != true)
+            return "Permission denied: alias changes require verified administrator privilege.";
+
+        if (args.Count == 0)
+            return "Usage: alias this <four-letter-alias> | alias <four-letter-alias> | alias remove <four-letter-alias>";
+
+        if (args[0].Equals("remove", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Count != 2) return "Usage: alias remove <four-letter-alias>";
+            string removeAlias = args[1].Trim().ToLowerInvariant();
+            if (!AliasCatalogue.IsValidAlias(removeAlias))
+                return "alias: the alias must contain exactly four lowercase letters.";
+            int? existingReference = AliasReferenceLookup?.Invoke(removeAlias);
+            if (!existingReference.HasValue) return $"alias: '{removeAlias}' does not exist.";
+
+            _pendingAliasChange = new PendingAliasChange(removeAlias, existingReference.Value, true);
+            // Keep the terminal open, but stop semicolon chaining so a trailing
+            // `; y` cannot accidentally approve the destructive action.
+            _stopProcessing = true;
+            return $"Remove alias '{removeAlias}' from {FormatVerseReference(existingReference.Value)}? [y/n]";
+        }
+
+        string alias = args.Count == 2 && args[0].Equals("this", StringComparison.OrdinalIgnoreCase)
+            ? args[1].Trim().ToLowerInvariant()
+            : args.Count == 1 ? args[0].Trim().ToLowerInvariant() : string.Empty;
+        if (!AliasCatalogue.IsValidAlias(alias))
+            return "Usage: alias this <four-letter-alias> (or alias <four-letter-alias>)";
+        if (CurrentVerseReferenceProvider == null || AliasAssignmentHandler == null ||
+            AliasReferenceLookup == null || VerseReferenceFormatter == null)
+            return "alias: Bible alias editing is unavailable in this terminal session.";
+
+        int targetReference;
+        try { targetReference = CurrentVerseReferenceProvider(); }
+        catch (Exception ex) { return $"alias: could not read the current verse: {ex.Message}"; }
+        int? previousReference = AliasReferenceLookup(alias);
+        if (previousReference == targetReference)
+            return $"alias: '{alias}' already points to {FormatVerseReference(targetReference)}.";
+
+        string targetAlias = AliasForVerseLookup?.Invoke(targetReference) ?? string.Empty;
+        _pendingAliasChange = new PendingAliasChange(alias, targetReference, false);
+        _stopProcessing = true;
+        string prompt = previousReference.HasValue
+            ? $"Alias '{alias}' currently points to {FormatVerseReference(previousReference.Value)}. Replace it with {FormatVerseReference(targetReference)}?"
+            : $"Add alias '{alias}' for {FormatVerseReference(targetReference)}?";
+        if (!string.IsNullOrWhiteSpace(targetAlias) &&
+            !string.Equals(targetAlias, alias, StringComparison.OrdinalIgnoreCase))
+            prompt += $" This also replaces the current verse's alias '{targetAlias}'.";
+        return prompt + " [y/n]";
+    }
+
+    private string HandlePendingAliasConfirmation(List<Token> tokens)
+    {
+        if (tokens.Count != 1 || tokens[0].Type != TokenType.Word)
+            return "Please answer y or n to confirm the pending alias operation.";
+
+        string answer = tokens[0].Value.ToLowerInvariant();
+        if (answer is "n" or "no")
+        {
+            _pendingAliasChange = null;
+            return "alias: operation cancelled.";
+        }
+        if (answer is not ("y" or "yes"))
+            return "Please answer y or n to confirm the pending alias operation.";
+        if (AdminPrivilegeCheck?.Invoke() != true)
+        {
+            _pendingAliasChange = null;
+            return "Permission denied: administrator privilege is no longer active.";
+        }
+
+        PendingAliasChange pending = _pendingAliasChange
+            ?? throw new InvalidOperationException("No alias operation is pending.");
+        _pendingAliasChange = null;
+        try
+        {
+            if (pending.IsRemoval)
+            {
+                if (AliasRemovalHandler == null) return "alias: removal is unavailable in this terminal session.";
+                AliasRemovalHandler(pending.Alias);
+                return $"alias: removed '{pending.Alias}'.";
+            }
+            if (AliasAssignmentHandler == null) return "alias: assignment is unavailable in this terminal session.";
+            AliasAssignmentHandler(pending.Alias, pending.TargetReference);
+            return $"alias: '{pending.Alias}' now points to {FormatVerseReference(pending.TargetReference)}.";
+        }
+        catch (Exception ex)
+        {
+            return $"alias: operation failed: {ex.Message}";
+        }
+    }
+
+    private string FormatVerseReference(int encodedReference) =>
+        VerseReferenceFormatter?.Invoke(encodedReference) ?? encodedReference.ToString(CultureInfo.InvariantCulture);
+
     private static string Many(IEnumerable<string> paths, Func<string, string> action) =>
         string.Join(Environment.NewLine, paths.Select(action).Where(x => !string.IsNullOrWhiteSpace(x)));
 
@@ -800,6 +980,8 @@ public sealed class Processor
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
             "Editor: vim <filename> (Normal / Insert / :command modes)",
+            "Animations: animate list | add <target|all> <trigger|all> <effect> [duration-ms] | remove|clear <target> [trigger].",
+            "Aliases: alias this <four-letter-alias> | alias <four-letter-alias> | alias remove <four-letter-alias> (verified administrator required).",
             "Designs: design list | add <name> <type> [text] | duplicate <name> <new-name> | remove <name> | set <name> <property> <value>",
             "Design types: rectangle, circle, triangle, diamond, line, text, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider, panel.",
             "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick.",
@@ -834,6 +1016,8 @@ public sealed class Processor
             "design" => "list shows profile-owned visuals. add <name> <type> [text] creates one; duplicate <name> <new-name> copies it; remove <name> deletes it; set <name> <property> <value> changes x/left, y/top, width, height, z/zindex, text, foreground/fg, background/fill, border/stroke, borderthickness/stroke-width, corner/cornerradius, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, or cycle. Supported types: rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider and panel.\nimage list|import|pick|paste|cycle|background|remove|background-import|background-pick manages imported images and profile wallpapers.",
             "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
             "scrollwheel" or "scroll-wheel" or "wheel" => "scrollwheel on|off|toggle|status\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Aliases: scroll-wheel, wheel.",
+            "animate" => "animate list\nLists the active profile's navigation animation rules.\nanimate add <target|all> <trigger|all> <effect> [duration-ms]\nAdds or replaces a rule. Triggers: all, b, c, v, s, query, filter, choice. Effects: fade, pulse, zoom, slide-left, slide-right, bounce, rotate. Duration defaults to 350ms and must be 50-10000ms.\nanimate remove <target> [trigger] (also accepted: clear)\nRemoves a rule for a target, optionally limited to one trigger. Targets: titlebox, translationbox, versebox, frequencybox, aliasbox, modebox, rightlist, bottomlist, guidedhud, guidedsearchbox, bufferbox, all, or a custom design name.",
+            "alias" => "alias this <four-letter-alias> (or alias <four-letter-alias>)\nAssigns the alias to the currently displayed verse after a separate y/n confirmation.\nalias remove <four-letter-alias>\nRemoves an existing alias after confirmation. Requires verified administrator privilege. The four-letter alias must use lowercase a-z.",
             _ => $"No manual entry for '{args[0]}'."
         };
     }

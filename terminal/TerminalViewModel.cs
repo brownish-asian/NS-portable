@@ -63,7 +63,14 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         ProfileManager profiles,
         AdminSecurityService security,
         bool instantSearchEnabled = false,
-        bool scrollWheelNavigationEnabled = false)
+        bool scrollWheelNavigationEnabled = false,
+        Func<bool>? adminPrivilegeCheck = null,
+        Func<int>? currentVerseReferenceProvider = null,
+        Func<int, string>? verseReferenceFormatter = null,
+        Func<string, int?>? aliasReferenceLookup = null,
+        Func<int, string?>? aliasForVerseLookup = null,
+        Action<string, int>? aliasAssignmentHandler = null,
+        Action<string>? aliasRemovalHandler = null)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
@@ -71,7 +78,14 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         _processor = new Processor(_librarian, GetHistoryText)
         {
             InstantSearchEnabled = instantSearchEnabled,
-            ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled
+            ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled,
+            AdminPrivilegeCheck = adminPrivilegeCheck,
+            CurrentVerseReferenceProvider = currentVerseReferenceProvider,
+            VerseReferenceFormatter = verseReferenceFormatter,
+            AliasReferenceLookup = aliasReferenceLookup,
+            AliasForVerseLookup = aliasForVerseLookup,
+            AliasAssignmentHandler = aliasAssignmentHandler,
+            AliasRemovalHandler = aliasRemovalHandler
         };
         _completion = new TerminalCompletionProvider(_librarian);
         _librarian.ProfileChanged += OnProfileChanged;

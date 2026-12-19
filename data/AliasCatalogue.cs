@@ -3764,16 +3764,65 @@ namespace navigationshurely.data
         private Dictionary<int, string> _verseToAlias = new();
         private Dictionary<string, List<KeyValuePair<string, int>>> _matchesByPrefix = new(StringComparer.Ordinal);
 
-        public AliasCatalogue()
+        public AliasCatalogue(AliasOverrides? overrides = null)
         {
-            // Start with the source-embedded catalogue on every launch. Apply
-            // tombstones before custom entries so updates can add new defaults
-            // without overwriting the user's explicit edits.
-            _aliasToVerse = new Dictionary<string, int>(
-                DefaultAliasToVerse,
+            // Start with source-embedded defaults. Tombstones are applied first,
+            // then user mappings win over any matching built-in alias or verse.
+            _aliasToVerse = new Dictionary<string, int>(DefaultAliasToVerse, StringComparer.Ordinal);
+            if (overrides != null)
+            {
+                foreach (string? removedAlias in overrides.RemovedDefaultAliases ?? new List<string>())
+                {
+                    string alias = NormalizeAlias(removedAlias ?? string.Empty);
+                    if (IsValidAlias(alias)) _aliasToVerse.Remove(alias);
+                }
+
+                foreach (KeyValuePair<string, int> pair in
+                    (overrides.CustomMappings ?? new Dictionary<string, int>()).OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                {
+                    string alias = NormalizeAlias(pair.Key);
+                    if (!IsValidAlias(alias) || pair.Value <= 0) continue;
+                    RemoveAliasForVerse(pair.Value, alias);
+                    _aliasToVerse[alias] = pair.Value;
+                }
+            }
+            RebuildIndexes();
+        }
+
+        private void RemoveAliasForVerse(int encodedVerse, string exceptAlias)
+        {
+            foreach (string conflictingAlias in _aliasToVerse
+                .Where(pair => pair.Value == encodedVerse && !string.Equals(pair.Key, exceptAlias, StringComparison.Ordinal))
+                .Select(pair => pair.Key).ToArray())
+                _aliasToVerse.Remove(conflictingAlias);
+        }
+
+        /// <summary>Exports the user's compact delta from the embedded catalogue.</summary>
+        public AliasOverrides ExportOverrides(AliasOverrides? previousOverrides = null)
+        {
+            var overrides = new AliasOverrides();
+            var previouslyCustom = new HashSet<string>(
+                (previousOverrides?.CustomMappings ?? new Dictionary<string, int>()).Keys.Select(NormalizeAlias),
                 StringComparer.Ordinal);
 
-            RebuildIndexes();
+            foreach (KeyValuePair<string, int> pair in _aliasToVerse.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                if (!DefaultAliasToVerse.TryGetValue(pair.Key, out int defaultVerse) ||
+                    defaultVerse != pair.Value || previouslyCustom.Contains(pair.Key))
+                    overrides.CustomMappings[pair.Key] = pair.Value;
+            }
+
+            var removedAliases = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string? previousRemoval in previousOverrides?.RemovedDefaultAliases ?? new List<string>())
+            {
+                string alias = NormalizeAlias(previousRemoval ?? string.Empty);
+                if (IsValidAlias(alias) && !_aliasToVerse.ContainsKey(alias)) removedAliases.Add(alias);
+            }
+            foreach (string defaultAlias in DefaultAliasToVerse.Keys)
+                if (!_aliasToVerse.ContainsKey(defaultAlias)) removedAliases.Add(defaultAlias);
+
+            overrides.RemovedDefaultAliases.AddRange(removedAliases.OrderBy(alias => alias, StringComparer.Ordinal));
+            return overrides;
         }
 
         private void EnforceCanonicalUniqueness()

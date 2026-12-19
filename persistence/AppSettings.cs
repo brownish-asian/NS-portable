@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using navigationshurely.data;
 
 namespace navigationshurely.persistence;
@@ -35,6 +36,10 @@ public sealed class AppSettings
     // Bookmarks intentionally store coordinates only, never Verse objects or
     // translated text. This matches the current Navigator data model.
     public Dictionary<int, VerseReference> LastMarks { get; set; } = new();
+
+    /// <summary>Only user alias edits; built-in aliases remain compiled into the application.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AliasOverrides? AliasOverrides { get; set; }
 
     // Admin verification is tied to the current OS account identity. The
     // settings file itself lives in the OS user's private configuration folder.

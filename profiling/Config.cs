@@ -145,7 +145,7 @@ public sealed class Config : Data
             case UserInterface.RightList: Left = 1830; Top = 173; Width = 90; Height = 700; Foreground = "#FFF1F5F9"; Background = "#00000000"; Accent = "#FFEEFF36"; break;
             case UserInterface.BottomList: Left = 30; Top = 946; Height = 58; Foreground = "#FFF1F5F9"; Background = "#00000000"; Accent = "#FFEEFF36"; break;
             case UserInterface.GuidedSearchBox: Left = 30; Top = 860; Width = 350; Height = 62; FontSize = 18; Foreground = "#FFF3F6FA"; Background = "#D915202B"; BorderBrush = "#806C8798"; Accent = "#FF83AEB5"; break;
-            case UserInterface.BufferBox: Left = 1580; Top = 980; Foreground = "#FF182126"; BorderBrush = "#20FFFFFF"; Accent = "#FFE5B94F"; break;
+            case UserInterface.BufferBox: Left = 1580; Top = 940; Foreground = "#FF182126"; BorderBrush = "#20FFFFFF"; Accent = "#FFE5B94F"; break;
             case UserInterface.Terminal: Foreground = "#FFFFFFFF"; Background = "#FF2E2E2E"; BorderBrush = "#FF6B6B6A"; Accent = "#FF54C8FF"; break;
             case UserInterface.EnterBox: Foreground = "#FFFFFFFF"; break;
         }

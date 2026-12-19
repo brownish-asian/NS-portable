@@ -37,7 +37,7 @@ public sealed class Librarian : StorageFacility
         {
             return string.Join(Environment.NewLine, entries.Select(entry =>
             {
-                int size = entry switch { Config c => c.Info.Length, TextFile f => f.Content.Length, _ => 0 };
+                int size = entry switch { Config c => c.Info.Length, TextFile f => f.Content.Length, AnimationRule a => a.Info.Length, _ => 0 };
                 return $"{(entry is StorageFacility ? 'd' : '-') } {size,8} {GetStorageKey(entry)}";
             }));
         }
@@ -47,8 +47,8 @@ public sealed class Librarian : StorageFacility
     public string Stat(string path)
     {
         if (!TryResolve(path, out Data? item, out string error)) return error;
-        string kind = item switch { Profile => "profile", StorageFacility => "directory", Config => "configuration file", TextFile => "text file", _ => "file" };
-        int size = item switch { Config c => c.Info.Length, TextFile f => f.Content.Length, _ => 0 };
+        string kind = item switch { Profile => "profile", StorageFacility => "directory", Config => "configuration file", AnimationRule => "animation rule", TextFile => "text file", _ => "file" };
+        int size = item switch { Config c => c.Info.Length, AnimationRule a => a.Info.Length, TextFile f => f.Content.Length, _ => 0 };
         return $"Name: {item.Name}\nTitle: {item.Title}\nType: {kind}\nPath: {GetPath(item)}\nSize: {size} bytes";
     }
 
@@ -258,11 +258,14 @@ public sealed class Librarian : StorageFacility
                     BackgroundImagePath = profile.BackgroundImagePath
                 };
                 foreach (Data child in profile.Children) copyProfile.AddData(CloneData(child, GetStorageKey(child)));
+                copyProfile.MarkAnimationDefaultsInitialized(profile.AnimationDefaultsInitialized);
                 return copyProfile;
             case StorageFacility dir:
                 var copyDir = new StorageFacility(newName);
                 foreach (Data child in dir.Children) copyDir.AddData(CloneData(child, GetStorageKey(child)));
                 return copyDir;
+            case AnimationRule animation:
+                return new AnimationRule(animation.Target, animation.Trigger, animation.Effect, animation.DurationMs);
             case Config config:
                 var copyConfig = new Config(config.Identifier);
                 copyConfig.ChangeInfo(config.Info);
@@ -423,6 +426,7 @@ public sealed class Librarian : StorageFacility
             case Profile profile:
                 result.Kind = "profile";
                 result.ProfileBackgroundImagePath = profile.BackgroundImagePath;
+                result.AnimationDefaultsInitialized = profile.AnimationDefaultsInitialized;
                 foreach (Data child in profile.Children) result.Children.Add(CreateSnapshot(child));
                 break;
             case StorageFacility dir:
@@ -431,6 +435,16 @@ public sealed class Librarian : StorageFacility
                 break;
             case Config config:
                 result.Kind = "config"; result.ConfigIdentifier = config.Identifier.ToString(); result.Content = config.Info; break;
+            case AnimationRule animation:
+                result.Kind = "animation";
+                result.Animation = new AnimationRuleSnapshot
+                {
+                    Target = animation.Target,
+                    Trigger = animation.Trigger,
+                    Effect = animation.Effect,
+                    DurationMs = animation.DurationMs
+                };
+                break;
             case DesignElement design:
                 result.Kind = "design"; result.Design = design.ToSnapshot(); break;
             case TextFile file:
@@ -448,6 +462,7 @@ public sealed class Librarian : StorageFacility
             "profile" => RestoreDirectory(entry, true),
             "directory" => RestoreDirectory(entry, false),
             "config" => RestoreConfig(entry),
+            "animation" => RestoreAnimationRule(entry),
             "design" => DesignElement.FromSnapshot(entry.Name, entry.Design ?? new DesignElementSnapshot()),
             "text" => new TextFile(entry.Name, entry.Content ?? string.Empty),
             _ => throw new InvalidOperationException($"Unknown filesystem entry type '{entry.Kind}'.")
@@ -479,7 +494,18 @@ public sealed class Librarian : StorageFacility
             }
         }
         foreach (FileSystemEntrySnapshot child in entry.Children ?? new()) directory.AddData(RestoreEntry(child));
+        if (directory is Profile profileDirectory)
+        {
+            profileDirectory.MarkAnimationDefaultsInitialized(entry.AnimationDefaultsInitialized);
+            profileDirectory.EnsureDefaultAnimations();
+        }
         return directory;
+    }
+
+    private static AnimationRule RestoreAnimationRule(FileSystemEntrySnapshot entry)
+    {
+        AnimationRuleSnapshot snapshot = entry.Animation ?? throw new InvalidOperationException("Animation rule data is missing.");
+        return new AnimationRule(snapshot.Target, snapshot.Trigger, snapshot.Effect, snapshot.DurationMs);
     }
 
     private static Config RestoreConfig(FileSystemEntrySnapshot entry)
