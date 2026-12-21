@@ -24,7 +24,7 @@ namespace navigationshurely.normalinput
 
   public class InputHandler
   {
-    private Linguist _linguist;
+    private readonly Linguist _linguist;
 
     public char ProcessKey(KeyEventArgs e)
     {
@@ -32,7 +32,10 @@ namespace navigationshurely.normalinput
 
     }
 
-    public InputHandler() {}
+    public InputHandler(Linguist linguist)
+    {
+      _linguist = linguist ?? throw new ArgumentNullException(nameof(linguist));
+    }
 
     public event Action? QuitRequested
     {

@@ -180,6 +180,7 @@ public partial class MainWindow : Window
         vm.AdminTerminalOpenRequested += OnAdminTerminalOpenRequested;
         vm.ProfileChanged += OnProfileChanged;
         vm.NavigationAnimationRequested += OnNavigationAnimationRequested;
+        vm.ListSurfaceStateChanged += OnListSurfaceStateChanged;
         _layoutManager = new LayoutManager(
             MainCanvas,
             new Dictionary<UserInterface, Control>
@@ -233,6 +234,14 @@ public partial class MainWindow : Window
                 !rule.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            // Lists have their own structural animation path. Excluding them
+            // here prevents ordinary j/k, filtering and parser input from
+            // repeatedly restarting their default fades.
+            bool isListRule = rule.Target.Equals("rightlist", StringComparison.OrdinalIgnoreCase) ||
+                rule.Target.Equals("bottomlist", StringComparison.OrdinalIgnoreCase);
+            if (isListRule)
+                continue;
+
             IEnumerable<Control> targets = rule.Target.Equals("all", StringComparison.OrdinalIgnoreCase)
                 ? GetAllAnimationTargets()
                 : new[] { FindAnimationTarget(rule.Target) }.Where(control => control is not null).Cast<Control>();
@@ -242,11 +251,60 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnListSurfaceStateChanged(string target, bool isVisible, bool animate, State mode)
+    {
+        if (DataContext is not MainViewModel viewModel)
+            return;
+
+        Control surface = target.Equals("rightlist", StringComparison.OrdinalIgnoreCase)
+            ? rightListBorder
+            : bottomListBorder;
+
+        if (!animate)
+        {
+            // A stable list state must not cancel an animation already in
+            // progress. This keeps ordinary typing/scrolling from cutting a
+            // fade-in or fade-out short while the list itself is unchanged.
+            if (_controlAnimator.IsAnimating(surface) &&
+                _controlAnimator.IsAnimatingOut(surface) == !isVisible)
+                return;
+
+            _controlAnimator.Cancel(surface);
+            surface.IsVisible = isVisible;
+            return;
+        }
+
+        string trigger = mode.ToString();
+        AnimationRule? rule = viewModel.CurrentProfile.AnimationRules.LastOrDefault(candidate =>
+            (candidate.Target.Equals(target, StringComparison.OrdinalIgnoreCase) ||
+             candidate.Target.Equals("all", StringComparison.OrdinalIgnoreCase)) &&
+            (candidate.Trigger.Equals("all", StringComparison.OrdinalIgnoreCase) ||
+             candidate.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase)));
+
+        if (rule is null)
+        {
+            _controlAnimator.Cancel(surface);
+            surface.IsVisible = isVisible;
+            return;
+        }
+
+        if (isVisible)
+        {
+            surface.IsVisible = true;
+            _controlAnimator.Animate(surface, rule.Effect, rule.DurationMs);
+        }
+        else if (surface.IsVisible)
+        {
+            _controlAnimator.AnimateOut(surface, rule.Effect, rule.DurationMs,
+                () => surface.IsVisible = false);
+        }
+    }
+
     private IEnumerable<Control> GetAllAnimationTargets()
     {
         Control[] builtIn =
         [TitleBox, TranslationBox, VerseBox, frequencyBox, aliasBox, ModeBox,
-         rightListBorder, bottomListBorder, guidedHudRegion, searchBorder, BufferBoxBorder];
+         guidedHudRegion, searchBorder, BufferBoxBorder];
         return _designRenderer is null
             ? builtIn
             : builtIn.Concat(_designRenderer.RenderedElements).Distinct();
@@ -358,6 +416,7 @@ public partial class MainWindow : Window
             vm.AdminTerminalOpenRequested -= OnAdminTerminalOpenRequested;
             vm.ProfileChanged -= OnProfileChanged;
             vm.NavigationAnimationRequested -= OnNavigationAnimationRequested;
+            vm.ListSurfaceStateChanged -= OnListSurfaceStateChanged;
             vm.SaveSettings();
             vm.ReleaseResources();
         }

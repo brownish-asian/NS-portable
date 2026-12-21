@@ -822,98 +822,91 @@ public class BibleDatabase
             return;
         }
 
-        try
-        {
-            var chapterCatalog = new List<ChapterInfo>(1200);
-            var chapters = new List<(int BookId, int Chapter)>(1200);
-            var books = new List<int>(66);
-            var chapterIndexes = new Dictionary<(int BookId, int Chapter), int>(1200);
-            var maxVerses = new Dictionary<(int BookId, int Chapter), int>(1200);
-            var maxChapters = new Dictionary<int, int>(66);
+        var chapterCatalog = new List<ChapterInfo>(1200);
+        var chapters = new List<(int BookId, int Chapter)>(1200);
+        var books = new List<int>(66);
+        var chapterIndexes = new Dictionary<(int BookId, int Chapter), int>(1200);
+        var maxVerses = new Dictionary<(int BookId, int Chapter), int>(1200);
+        var maxChapters = new Dictionary<int, int>(66);
 
-            using var command = _connection.CreateCommand();
-            command.CommandText = """
-                SELECT BookId, Chapter, MAX(Verse), COUNT(*)
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT BookId, Chapter, MAX(Verse), COUNT(*)
+            FROM Verses
+            WHERE TranslationId = $translationId
+            GROUP BY BookId, Chapter
+            ORDER BY BookId, Chapter;
+            """;
+        command.Parameters.AddWithValue("$translationId", translationNumber);
+
+        long firstVerseIndex = 0;
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                int bookId = reader.GetInt32(0);
+                int chapter = reader.GetInt32(1);
+                int maxVerse = reader.GetInt32(2);
+                int verseCount = reader.GetInt32(3);
+                int index = chapterCatalog.Count;
+
+                if (!maxChapters.ContainsKey(bookId))
+                    books.Add(bookId);
+
+                chapters.Add((bookId, chapter));
+                chapterIndexes[(bookId, chapter)] = index;
+                maxVerses[(bookId, chapter)] = maxVerse;
+                maxChapters[bookId] = chapter;
+                chapterCatalog.Add(new ChapterInfo(
+                    bookId,
+                    chapter,
+                    maxVerse,
+                    firstVerseIndex,
+                    verseCount));
+
+                firstVerseIndex += verseCount;
+            }
+        }
+
+        var verseLocations = new List<VerseKey>(checked((int)firstVerseIndex));
+        var verseOrdinals = new Dictionary<VerseKey, int>(checked((int)firstVerseIndex));
+        using (var verseCommand = _connection.CreateCommand())
+        {
+            verseCommand.CommandText = """
+                SELECT BookId, Chapter, Verse
                 FROM Verses
                 WHERE TranslationId = $translationId
-                GROUP BY BookId, Chapter
-                ORDER BY BookId, Chapter;
+                ORDER BY BookId, Chapter, Verse;
                 """;
-            command.Parameters.AddWithValue("$translationId", translationNumber);
-
-            long firstVerseIndex = 0;
-            using (var reader = command.ExecuteReader())
+            verseCommand.Parameters.AddWithValue("$translationId", translationNumber);
+            using var verseReader = verseCommand.ExecuteReader();
+            while (verseReader.Read())
             {
-                while (reader.Read())
-                {
-                    int bookId = reader.GetInt32(0);
-                    int chapter = reader.GetInt32(1);
-                    int maxVerse = reader.GetInt32(2);
-                    int verseCount = reader.GetInt32(3);
-                    int index = chapterCatalog.Count;
-
-                    if (!maxChapters.ContainsKey(bookId))
-                        books.Add(bookId);
-
-                    chapters.Add((bookId, chapter));
-                    chapterIndexes[(bookId, chapter)] = index;
-                    maxVerses[(bookId, chapter)] = maxVerse;
-                    maxChapters[bookId] = chapter;
-                    chapterCatalog.Add(new ChapterInfo(
-                        bookId,
-                        chapter,
-                        maxVerse,
-                        firstVerseIndex,
-                        verseCount));
-
-                    firstVerseIndex += verseCount;
-                }
+                var location = new VerseKey(
+                    verseReader.GetInt32(0),
+                    verseReader.GetInt32(1),
+                    verseReader.GetInt32(2));
+                verseOrdinals[location] = verseLocations.Count;
+                verseLocations.Add(location);
             }
-
-            var verseLocations = new List<VerseKey>(checked((int)firstVerseIndex));
-            var verseOrdinals = new Dictionary<VerseKey, int>(checked((int)firstVerseIndex));
-            using (var verseCommand = _connection.CreateCommand())
-            {
-                verseCommand.CommandText = """
-                    SELECT BookId, Chapter, Verse
-                    FROM Verses
-                    WHERE TranslationId = $translationId
-                    ORDER BY BookId, Chapter, Verse;
-                    """;
-                verseCommand.Parameters.AddWithValue("$translationId", translationNumber);
-                using var verseReader = verseCommand.ExecuteReader();
-                while (verseReader.Read())
-                {
-                    var location = new VerseKey(
-                        verseReader.GetInt32(0),
-                        verseReader.GetInt32(1),
-                        verseReader.GetInt32(2));
-                    verseOrdinals[location] = verseLocations.Count;
-                    verseLocations.Add(location);
-                }
-            }
-
-            if (verseLocations.Count != firstVerseIndex)
-            {
-                throw new InvalidDataException(
-                    "The verse catalogue count does not match the grouped chapter counts. The translation database may have changed during loading.");
-            }
-
-            _chapterCatalog = chapterCatalog;
-            _verseLocations = verseLocations;
-            _verseOrdinals = verseOrdinals;
-            _chapters = chapters;
-            _bookIds = books;
-            _chapterIndexes = chapterIndexes;
-            _maxVerses = maxVerses;
-            _maxChapters = maxChapters;
-            _totalVerseCount = verseLocations.Count;
-            _catalogTranslationNumber = translationNumber;
         }
-        catch (Exception ex)
+
+        if (verseLocations.Count != firstVerseIndex)
         {
-            throw;
+            throw new InvalidDataException(
+                "The verse catalogue count does not match the grouped chapter counts. The translation database may have changed during loading.");
         }
+
+        _chapterCatalog = chapterCatalog;
+        _verseLocations = verseLocations;
+        _verseOrdinals = verseOrdinals;
+        _chapters = chapters;
+        _bookIds = books;
+        _chapterIndexes = chapterIndexes;
+        _maxVerses = maxVerses;
+        _maxChapters = maxChapters;
+        _totalVerseCount = verseLocations.Count;
+        _catalogTranslationNumber = translationNumber;
     }
 
     private void InvalidateChapterCatalog()
@@ -1167,26 +1160,19 @@ public class BibleDatabase
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        try
+        string[] words = GetSearchWords(request.SearchText);
+
+        if (words.Length == 0)
+            return new List<Verse>();
+
+        int searchTranslationId = GetSearchTranslationId(request);
+
+        List<Verse> results = request.SearchMode switch
         {
-            string[] words = GetSearchWords(request.SearchText);
-
-            if (words.Length == 0)
-                return new List<Verse>();
-
-            int searchTranslationId = GetSearchTranslationId(request);
-
-            List<Verse> results = request.SearchMode switch
-            {
-                SearchMode.AnyOrder => SearchAnyOrder(request, words, searchTranslationId),
-                SearchMode.StrictOrder => SearchStrictOrder(request, words, searchTranslationId),
-                _ => throw new ArgumentException("Invalid search mode.", nameof(request))
-            };
-            return results;
-        }
-        catch (Exception ex)
-        {
-            throw;
-        }
+            SearchMode.AnyOrder => SearchAnyOrder(request, words, searchTranslationId),
+            SearchMode.StrictOrder => SearchStrictOrder(request, words, searchTranslationId),
+            _ => throw new ArgumentException("Invalid search mode.", nameof(request))
+        };
+        return results;
     }
 }

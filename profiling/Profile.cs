@@ -124,7 +124,7 @@ public sealed class Profile : StorageFacility
     public Config GetControlConfig(UserInterface control) =>
         AskForConfig(control.ToString()) ?? throw new InvalidOperationException($"Profile '{Name}' has no configuration for '{control}'.");
 
-    public IReadOnlyList<UserInterface> Configurations => Children.OfType<UserInterface>().ToList();
+    public IReadOnlyList<UserInterface> Configurations => Children.OfType<Config>().Select(config => config.Identifier).ToList();
 
     public void ResetToDefaults()
     {

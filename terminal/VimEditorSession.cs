@@ -8,7 +8,8 @@ namespace navigationshurely.terminal
     {
         Normal,
         Insert,
-        CommandLine
+        CommandLine,
+        SearchPrompt
     }
 
     public sealed class VimEditorSession
@@ -52,6 +53,10 @@ namespace navigationshurely.terminal
         private char _lastFindCharacter;
         private char _lastFindDirection;
 
+        private string _lastSearchPattern = string.Empty;
+        private bool _searchPromptForward = true;
+        private bool _lastSearchForward = true;
+
         public string FilePath { get; }
 
         public string Text { get; private set; }
@@ -64,6 +69,8 @@ namespace navigationshurely.terminal
 
         public bool IsWaitingForFindCharacter =>
             _pendingFindDirection != '\0';
+
+        public string SearchPromptPrefix => _searchPromptForward ? "/" : "?";
 
         public bool IsModified =>
             !string.Equals(Text, _savedText, StringComparison.Ordinal);
@@ -525,6 +532,22 @@ namespace navigationshurely.terminal
                 // ---------------------------------------------
                 // COMMAND LINE
                 // ---------------------------------------------
+
+                case '/':
+                    BeginSearch(forward: true);
+                    break;
+
+                case '?':
+                    BeginSearch(forward: false);
+                    break;
+
+                case 'n':
+                    RepeatSearch(reverse: false);
+                    break;
+
+                case 'N':
+                    RepeatSearch(reverse: true);
+                    break;
 
                 case ':':
                     BeginCommandLine();
@@ -1654,6 +1677,109 @@ namespace navigationshurely.terminal
         }
 
         // =====================================================
+        // TEXT SEARCH
+        // =====================================================
+
+        private void BeginSearch(bool forward)
+        {
+            ClearPending();
+            _searchPromptForward = forward;
+            Mode = VimMode.SearchPrompt;
+            StatusMessage = string.Empty;
+        }
+
+        public void CancelSearchPrompt()
+        {
+            if (Mode != VimMode.SearchPrompt)
+                return;
+
+            Mode = VimMode.Normal;
+            ClearPending();
+            StatusMessage = "Search cancelled.";
+        }
+
+        public void ExecuteSearch(string pattern)
+        {
+            if (Mode != VimMode.SearchPrompt)
+                return;
+
+            pattern ??= string.Empty;
+            Mode = VimMode.Normal;
+            ClearPending();
+
+            if (pattern.Length == 0)
+            {
+                StatusMessage = "Search pattern is empty.";
+                return;
+            }
+
+            _lastSearchPattern = pattern;
+            _lastSearchForward = _searchPromptForward;
+            FindSearchMatch(_lastSearchForward);
+        }
+
+        private void RepeatSearch(bool reverse)
+        {
+            if (string.IsNullOrEmpty(_lastSearchPattern))
+            {
+                StatusMessage = "No previous search pattern.";
+                return;
+            }
+
+            FindSearchMatch(reverse ? !_lastSearchForward : _lastSearchForward);
+        }
+
+        private void FindSearchMatch(bool forward)
+        {
+            if (Text.Length == 0 || _lastSearchPattern.Length > Text.Length)
+            {
+                StatusMessage = $"Pattern not found: {_lastSearchPattern}";
+                return;
+            }
+
+            int found = -1;
+            if (forward)
+            {
+                int start = Math.Min(CursorPosition + 1, Text.Length);
+                if (start < Text.Length)
+                    found = Text.IndexOf(_lastSearchPattern, start, StringComparison.Ordinal);
+
+                // Wrap only to matches before the cursor; never rediscover the
+                // match currently under the cursor as the repeated result.
+                if (found < 0)
+                {
+                    int wrapped = Text.IndexOf(_lastSearchPattern, StringComparison.Ordinal);
+                    if (wrapped >= 0 && wrapped < CursorPosition)
+                        found = wrapped;
+                }
+            }
+            else
+            {
+                int start = Math.Min(CursorPosition - 1, Text.Length - 1);
+                if (start >= 0)
+                    found = Text.LastIndexOf(_lastSearchPattern, start, StringComparison.Ordinal);
+
+                if (found < 0)
+                {
+                    int lastStart = Text.Length - _lastSearchPattern.Length;
+                    int wrapped = Text.LastIndexOf(_lastSearchPattern, lastStart, StringComparison.Ordinal);
+                    if (wrapped > CursorPosition)
+                        found = wrapped;
+                }
+            }
+
+            if (found < 0)
+            {
+                StatusMessage = $"Pattern not found: {_lastSearchPattern}";
+                return;
+            }
+
+            CursorPosition = found;
+            ClampNormalCursor();
+            StatusMessage = string.Empty;
+        }
+
+        // =====================================================
         // COMMAND LINE MODE
         // =====================================================
 
@@ -1762,6 +1888,12 @@ namespace navigationshurely.terminal
             if (Mode == VimMode.CommandLine)
             {
                 CancelCommandLine();
+                return;
+            }
+
+            if (Mode == VimMode.SearchPrompt)
+            {
+                CancelSearchPrompt();
                 return;
             }
 

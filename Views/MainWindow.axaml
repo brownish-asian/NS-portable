@@ -297,8 +297,9 @@
 
                 <TextBlock
                     x:Name="ModeBox"
-                    Canvas.Left="1580"
-                    Canvas.Top="980"
+                    Canvas.Top="940"
+                    Canvas.Right="40"
+                    Width="300"
                     FontSize="30"
                     FontWeight="Bold"
                     Foreground="White"
@@ -316,7 +317,7 @@
                     BorderThickness="1"
                     ClipToBounds="True"
                     CornerRadius="4"
-                    IsVisible="{Binding RightListSurfaceIsVisible}">
+                    IsVisible="False">
                     <ListBox
                         x:Name="rightList"
                         MaxWidth="1920"
@@ -393,7 +394,7 @@
                     BorderThickness="2"
                     ClipToBounds="True"
                     CornerRadius="4"
-                    IsVisible="{Binding BottomListSurfaceIsVisible}">
+                    IsVisible="False">
                     <ListBox
                         x:Name="bottomList"
                         MinHeight="40"
@@ -490,8 +491,8 @@
 
                 <Border
                     x:Name="BufferBoxBorder"
-                    Canvas.Left="1580"
                     Canvas.Top="980"
+                    Canvas.Right="40"
                     Padding="2"
                     Background="{Binding BufferBoxBackgroundBrush}"
                     BorderBrush="{Binding BufferBoxBorderBrush}"
@@ -546,13 +547,6 @@
                         FontSize="25"
                         IsVisible="{Binding HintsAreVisible}"
                         Text="{Binding HintTextOne}" />
-                    <TextBlock
-                        x:Name="HintBoxTwo"
-                        FontSize="25"
-                        IsVisible="{Binding HintBoxTwoIsVisible}"
-                        Text="{Binding HintTextTwo}" />
-
-
                 </StackPanel>
                 <Grid
                     x:Name="guidedHudRegion"

@@ -49,7 +49,6 @@ public class Navigator
     public event Action? UserScrolledSomewhere;
     public event Action<Direct>? ChangeBackgroundPlease;
 
-    public event Action? ListRequestChanged;
 
     public Verse CurrentVerse { get; private set; }
 
@@ -230,7 +229,7 @@ public class Navigator
 
     private void ProcessSearchCommand(Command command)
     {
-        string search = command.SearchText;
+        string search = command.SearchText ?? string.Empty;
         if (string.IsNullOrWhiteSpace(search))
             return;
 
@@ -321,7 +320,7 @@ public class Navigator
                 }
                 else
                 {
-                    searchPortion = command.SearchText;
+                    searchPortion = command.SearchText ?? string.Empty;
                     UpdateFilteredVerses();
                     DisplaySearchResults?.Invoke(command.Mode);
                     UserScrolledSomewhere?.Invoke();

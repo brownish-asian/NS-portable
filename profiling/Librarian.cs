@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -517,12 +518,17 @@ public sealed class Librarian : StorageFacility
         return config;
     }
 
-    private bool TryResolve(string? path, out Data? item, out string error)
+    private bool TryResolve(string? path, [NotNullWhen(true)] out Data? item, out string error)
     {
         item = null;
         error = string.Empty;
         if (!TryGetStartingDirectory(ref path, out StorageFacility? current, out error))
             return false;
+        if (current is null)
+        {
+            error = "The starting directory could not be resolved.";
+            return false;
+        }
 
         string[] parts = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
         item = current;
@@ -570,7 +576,7 @@ public sealed class Librarian : StorageFacility
         return item != null;
     }
 
-    private bool TryGetStartingDirectory(ref string? path, out StorageFacility? start, out string error)
+    private bool TryGetStartingDirectory(ref string? path, [NotNullWhen(true)] out StorageFacility? start, out string error)
     {
         error = string.Empty; path = (path ?? string.Empty).Replace('\\', '/');
         if (string.IsNullOrWhiteSpace(path) || path == "~") { start = path == "~" || string.IsNullOrWhiteSpace(path) ? _currentProfile : _workingDirectory; path = string.Empty; return true; }
@@ -583,7 +589,7 @@ public sealed class Librarian : StorageFacility
         start = _workingDirectory; return true;
     }
 
-    private bool TryResolveParent(string path, out StorageFacility? parent, out string name, out string error)
+    private bool TryResolveParent(string path, [NotNullWhen(true)] out StorageFacility? parent, out string name, out string error)
     {
         parent = null; name = string.Empty; error = string.Empty;
         if (string.IsNullOrWhiteSpace(path)) { error = "missing path."; return false; }
@@ -598,7 +604,7 @@ public sealed class Librarian : StorageFacility
         parent = folder; return true;
     }
 
-    private bool TryGetDestination(Data source, string destinationPath, out StorageFacility? destination, out string name, out string error)
+    private bool TryGetDestination(Data source, string destinationPath, [NotNullWhen(true)] out StorageFacility? destination, out string name, out string error)
     {
         destination = null; name = string.Empty; error = string.Empty;
         bool trailingSlash = destinationPath.EndsWith('/') || destinationPath.EndsWith('\\');

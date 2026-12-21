@@ -43,8 +43,10 @@ public sealed class Processor
     public event Action<string>? SetBackgroundRequested;
     public event Action<bool>? InstantSearchChanged;
     public event Action<bool>? ScrollWheelNavigationChanged;
+    public event Action<int>? ScrollSpeedChanged;
     public bool InstantSearchEnabled { get; set; }
     public bool ScrollWheelNavigationEnabled { get; set; }
+    public int ScrollSpeed { get; set; } = 1;
 
     public Processor(Librarian librarian, Func<string>? historyProvider = null)
     {
@@ -196,14 +198,34 @@ public sealed class Processor
                     InstantSearchEnabled = value;
                     InstantSearchChanged?.Invoke(value);
                 });
-            case "scrollwheel": case "scroll-wheel": case "wheel":
-                return ExecuteFeatureToggle(args, "scroll-wheel Bible navigation", ScrollWheelNavigationEnabled, value =>
-                {
-                    ScrollWheelNavigationEnabled = value;
-                    ScrollWheelNavigationChanged?.Invoke(value);
-                });
+            case "scroll": case "scrollwheel": case "scroll-wheel": case "wheel":
+                return ExecuteScroll(args);
             default: return $"{command}: command not found.";
         }
+    }
+
+    private string ExecuteScroll(List<string> args)
+    {
+        if (args.Count == 0 || (args.Count == 1 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase)))
+            return $"Scroll-wheel navigation: {(ScrollWheelNavigationEnabled ? "enabled" : "disabled")}; speed: {ScrollSpeed}x.";
+
+        if (args[0].Equals("speed", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Count == 1)
+                return $"Scroll speed: {ScrollSpeed}x (range 1-20).";
+            if (args.Count != 2 || !int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int speed) || speed is < 1 or > 20)
+                return "Usage: scroll speed <1-20>";
+
+            ScrollSpeed = speed;
+            ScrollSpeedChanged?.Invoke(speed);
+            return $"Scroll speed set to {speed}x.";
+        }
+
+        return ExecuteFeatureToggle(args, "scroll-wheel Bible navigation", ScrollWheelNavigationEnabled, value =>
+        {
+            ScrollWheelNavigationEnabled = value;
+            ScrollWheelNavigationChanged?.Invoke(value);
+        });
     }
 
     private static string ExecuteFeatureToggle(List<string> args, string featureName, bool currentValue, Action<bool> setValue)
@@ -211,7 +233,7 @@ public sealed class Processor
         if (args.Count == 0 || (args.Count == 1 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase)))
             return $"{featureName}: {(currentValue ? "enabled" : "disabled")}.";
         if (args.Count != 1)
-            return $"Usage: {(featureName == "instant search" ? "instant-search" : "scrollwheel")} on|off|toggle|status";
+            return $"Usage: {(featureName == "instant search" ? "instant-search" : "scroll")} on|off|toggle|status";
 
         bool nextValue;
         if (args[0].Equals("on", StringComparison.OrdinalIgnoreCase) ||
@@ -764,7 +786,10 @@ public sealed class Processor
             if (relative) _shiftManager.Shift(control, horizontal, vertical);
             else _shiftManager.SetPosition(control, horizontal, vertical);
             _librarian.NotifyProfileChanged();
-            return $"{control}: left={config.Left:0.##}, top={config.Top:0.##}";
+            string horizontalPosition = double.IsFinite(config.Right)
+                ? $"right={config.Right:0.##}"
+                : $"left={config.Left:0.##}";
+            return $"{control}: {horizontalPosition}, top={config.Top:0.##}";
         }
         catch (Exception ex) { return $"{command}: {ex.Message}"; }
     }
@@ -979,14 +1004,14 @@ public sealed class Processor
             "Files: touch, cat, echo, rm [-rf], cp [-r], mv, stat, basename, dirname, grep, head, tail, wc",
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
-            "Editor: vim <filename> (Normal / Insert / :command modes)",
+            "Editor: vim <filename> (Normal / Insert / :command modes; /pattern and ?pattern search, n/N repeat)",
             "Animations: animate list | add <target|all> <trigger|all> <effect> [duration-ms] | remove|clear <target> [trigger].",
             "Aliases: alias this <four-letter-alias> | alias <four-letter-alias> | alias remove <four-letter-alias> (verified administrator required).",
             "Designs: design list | add <name> <type> [text] | duplicate <name> <new-name> | remove <name> | set <name> <property> <value>",
             "Design types: rectangle, circle, triangle, diamond, line, text, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider, panel.",
             "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick.",
             "Instant search: instant-search [on|off|toggle|status] (aliases: instantsearch, isearch).",
-            "Scroll-wheel navigation: scrollwheel [on|off|toggle|status] (aliases: scroll-wheel, wheel).",
+            "Scroll-wheel navigation: scroll [on|off|toggle|status] | scroll speed [1-20] (aliases: scrollwheel, scroll-wheel, wheel).",
             "Use quotes around arguments containing spaces. Use ; to chain commands and > or >> to redirect output.");
     }
 
@@ -1012,10 +1037,10 @@ public sealed class Processor
             "cd" => "cd [directory]\nChanges the virtual working directory. cd or cd ~ enters the active profile.",
             "ls" => "ls [-al] [path]\nLists virtual directory entries. -a includes dotfiles; -l shows type and content size.",
             "echo" => "echo [text ...]\nWrites its arguments to the terminal. Combine with > or >> to create/overwrite or append to a virtual file.",
-            "vim" => "vim <filename>\nOpens a virtual file in the Vim-style editor. Use i to insert, Esc for Normal mode, :w to save, :q to quit, and :wq to save and quit. New files are created on :w.",
+            "vim" => "vim <filename>\nOpens a virtual file in the Vim-style editor. Use i to insert, Esc for Normal mode, /pattern to search forward, ?pattern to search backward, n/N to repeat the search, :w to save, :q to quit, and :wq to save and quit. New files are created on :w.",
             "design" => "list shows profile-owned visuals. add <name> <type> [text] creates one; duplicate <name> <new-name> copies it; remove <name> deletes it; set <name> <property> <value> changes x/left, y/top, width, height, z/zindex, text, foreground/fg, background/fill, border/stroke, borderthickness/stroke-width, corner/cornerradius, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, or cycle. Supported types: rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider and panel.\nimage list|import|pick|paste|cycle|background|remove|background-import|background-pick manages imported images and profile wallpapers.",
             "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
-            "scrollwheel" or "scroll-wheel" or "wheel" => "scrollwheel on|off|toggle|status\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Aliases: scroll-wheel, wheel.",
+            "scroll" or "scrollwheel" or "scroll-wheel" or "wheel" => "scroll [on|off|toggle|status]\nscroll speed [1-20]\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Speed is a multiplier from 1 to 20. The older scrollwheel, scroll-wheel and wheel command names remain accepted as aliases.",
             "animate" => "animate list\nLists the active profile's navigation animation rules.\nanimate add <target|all> <trigger|all> <effect> [duration-ms]\nAdds or replaces a rule. Triggers: all, b, c, v, s, query, filter, choice. Effects: fade, pulse, zoom, slide-left, slide-right, bounce, rotate. Duration defaults to 350ms and must be 50-10000ms.\nanimate remove <target> [trigger] (also accepted: clear)\nRemoves a rule for a target, optionally limited to one trigger. Targets: titlebox, translationbox, versebox, frequencybox, aliasbox, modebox, rightlist, bottomlist, guidedhud, guidedsearchbox, bufferbox, all, or a custom design name.",
             "alias" => "alias this <four-letter-alias> (or alias <four-letter-alias>)\nAssigns the alias to the currently displayed verse after a separate y/n confirmation.\nalias remove <four-letter-alias>\nRemoves an existing alias after confirmation. Requires verified administrator privilege. The four-letter alias must use lowercase a-z.",
             _ => $"No manual entry for '{args[0]}'."

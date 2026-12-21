@@ -29,6 +29,9 @@ public sealed class AppSettings
     /// <summary>Allows the mouse wheel to navigate the current B/C/V mode.</summary>
     public bool ScrollWheelNavigationEnabled { get; set; }
 
+    /// <summary>Multiplier applied to mouse-wheel Bible navigation steps (1-20).</summary>
+    public int ScrollSpeed { get; set; } = 1;
+
     // Avalonia currently cycles through bundled assets only. Store the asset
     // name rather than an executable-relative or platform-specific file path.
     public string LastBackgroundAssetName { get; set; } = "dbw59.jpg";

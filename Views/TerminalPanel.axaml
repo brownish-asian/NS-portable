@@ -138,6 +138,7 @@
                     IsVisible="False">
                     <Grid ColumnDefinitions="Auto,*">
                         <TextBlock
+                            x:Name="VimCommandPrefix"
                             Grid.Column="0"
                             VerticalAlignment="Center"
                             FontFamily="Consolas"

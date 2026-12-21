@@ -214,7 +214,8 @@ public sealed class LayoutManager
             bool title = session.Control == UserInterface.TitleBox;
             double width = title || double.IsNaN(session.StartConfig.Width) ? double.NaN : moved.Width;
             double height = title || double.IsNaN(session.StartConfig.Height) ? double.NaN : moved.Height;
-            session.StartConfig.SetLayout(moved.Left, moved.Top, width, height);
+            session.StartConfig.SetLayout(moved.Left, moved.Top, width, height,
+                right: GetRightAnchor(session.Control, session.StartConfig, moved));
         }
 
         Apply(session.Control, _surfaces[session.Control], session.StartConfig);
@@ -269,16 +270,19 @@ public sealed class LayoutManager
         if (session.Control is UserInterface.TranslationBox or UserInterface.FrequencyBox or UserInterface.AliasBox or UserInterface.ModeBox)
         {
             double fontSize = Math.Clamp(session.StartFontSize * scale, 6, 240);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height, fontSize: fontSize);
+            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                fontSize: fontSize, right: GetResizeRightAnchor(session));
         }
         else if (session.Control is UserInterface.RightList or UserInterface.BottomList)
         {
             double contentScale = Math.Clamp(session.StartContentScale * scale, 0.35, 4.0);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height, contentScale: contentScale);
+            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                contentScale: contentScale, right: GetResizeRightAnchor(session));
         }
         else
         {
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                right: GetResizeRightAnchor(session));
         }
     }
 
@@ -294,7 +298,11 @@ public sealed class LayoutManager
         if (textRegion && width <= 1) width = Math.Max(minWidth, config.FontSize * 8);
         if (textRegion && height <= 1) height = Math.Max(minHeight, config.FontSize * 1.5);
 
-        return LayoutGeometry.Constrain(new LayoutBounds(config.Left, config.Top, Math.Max(1, width), Math.Max(1, height)),
+        bool rightAnchored = UsesRightAnchor(id);
+        double left = rightAnchored
+            ? _canvas.Width - GetRightOffset(config) - width
+            : config.Left;
+        return LayoutGeometry.Constrain(new LayoutBounds(left, config.Top, Math.Max(1, width), Math.Max(1, height)),
             minWidth, minHeight, _canvas.Width, _canvas.Height);
     }
 
@@ -334,9 +342,39 @@ public sealed class LayoutManager
         Canvas.SetTop(element, y - HandleSize / 2);
     }
 
+    private static bool UsesRightAnchor(UserInterface id) =>
+        id is UserInterface.ModeBox or UserInterface.BufferBox;
+
+    // During resizing, keep the original right offset fixed. Recalculating it
+    // from bounds.Right would let the right edge move and make these controls
+    // grow to the right. Moving the control body still uses GetRightAnchor().
+    private static double GetRightOffset(Config config) =>
+        double.IsFinite(config.Right) ? config.Right : 40;
+
+    private static double? GetResizeRightAnchor(DragSession session) =>
+        UsesRightAnchor(session.Control)
+            ? GetRightOffset(session.StartConfig)
+            : null;
+
+    private double? GetRightAnchor(UserInterface id, Config config, LayoutBounds bounds) =>
+        UsesRightAnchor(id)
+            ? _canvas.Width - bounds.Right
+            : null;
+
     private void Apply(UserInterface id, Control control, Config config)
     {
-        Canvas.SetLeft(control, config.Left);
+        if (UsesRightAnchor(id))
+        {
+            // These two controls never fall back to Canvas.Left. Canvas.Right
+            // keeps the right edge fixed as Width changes, so growth is leftward.
+            Canvas.SetLeft(control, double.NaN);
+            Canvas.SetRight(control, GetRightOffset(config));
+        }
+        else
+        {
+            Canvas.SetRight(control, double.NaN);
+            Canvas.SetLeft(control, config.Left);
+        }
         Canvas.SetTop(control, config.Top);
 
         if (id == UserInterface.TitleBox)

@@ -8,7 +8,7 @@ namespace navigationshurely.data
 {
     public class AliasSuggestion
     {
-        public string Alias { get; set; }
-        public string VerseTitle { get; set; }
+        public string Alias { get; set; } = string.Empty;
+        public string VerseTitle { get; set; } = string.Empty;
     }
 }

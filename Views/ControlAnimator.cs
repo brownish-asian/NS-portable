@@ -21,6 +21,8 @@ internal sealed class ControlAnimator : IDisposable
         public required double BaseOpacity { get; init; }
         public required ITransform? OriginalTransform { get; init; }
         public required RelativePoint OriginalTransformOrigin { get; init; }
+        public required bool IsExit { get; init; }
+        public Action? Completed { get; init; }
         public Transform? EffectTransform { get; init; }
     }
 
@@ -30,7 +32,26 @@ internal sealed class ControlAnimator : IDisposable
 
     public ControlAnimator() => _timer.Tick += OnTimerTick;
 
-    public void Animate(Control control, string effect, int durationMs)
+    public void Animate(Control control, string effect, int durationMs) =>
+        StartAnimation(control, effect, durationMs, isExit: false, completed: null);
+
+    public void AnimateOut(Control control, string effect, int durationMs, Action completed) =>
+        StartAnimation(control, effect, durationMs, isExit: true, completed);
+
+    public bool IsAnimating(Control control) => _active.ContainsKey(control);
+
+    public bool IsAnimatingOut(Control control) =>
+        _active.TryGetValue(control, out AnimationRun? run) && run.IsExit;
+
+    public void Cancel(Control control)
+    {
+        if (!_active.Remove(control, out AnimationRun? existing)) return;
+        Restore(existing);
+        if (_active.Count == 0)
+            _timer.Stop();
+    }
+
+    private void StartAnimation(Control control, string effect, int durationMs, bool isExit, Action? completed)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (durationMs is < 50 or > 10000) return;
@@ -67,7 +88,9 @@ internal sealed class ControlAnimator : IDisposable
             BaseOpacity = control.Opacity,
             OriginalTransform = originalTransform,
             OriginalTransformOrigin = originalOrigin,
-            EffectTransform = effectTransform
+            EffectTransform = effectTransform,
+            IsExit = isExit,
+            Completed = completed
         };
         _active[control] = run;
         ApplyFrame(run, 0);
@@ -101,6 +124,7 @@ internal sealed class ControlAnimator : IDisposable
             {
                 Restore(run);
                 _active.Remove(run.Control);
+                run.Completed?.Invoke();
             }
         }
 
@@ -111,6 +135,12 @@ internal sealed class ControlAnimator : IDisposable
     private static void ApplyFrame(AnimationRun run, double progress)
     {
         double eased = 1 - Math.Pow(1 - progress, 3); // ease-out cubic
+        if (run.IsExit)
+        {
+            ApplyExitFrame(run, eased);
+            return;
+        }
+
         switch (run.Effect)
         {
             case "fade":
@@ -148,6 +178,30 @@ internal sealed class ControlAnimator : IDisposable
         }
     }
 
+    private static void ApplyExitFrame(AnimationRun run, double eased)
+    {
+        switch (run.Effect)
+        {
+            case "slide-left":
+                if (run.EffectTransform is TranslateTransform left) left.X = 32 * eased;
+                break;
+            case "slide-right":
+                if (run.EffectTransform is TranslateTransform right) right.X = -32 * eased;
+                break;
+            case "zoom":
+                if (run.EffectTransform is ScaleTransform scale)
+                {
+                    scale.ScaleX = 1 - 0.18 * eased;
+                    scale.ScaleY = 1 - 0.18 * eased;
+                }
+                run.Control.Opacity = run.BaseOpacity * (1 - eased);
+                break;
+            default:
+                run.Control.Opacity = run.BaseOpacity * (1 - eased);
+                break;
+        }
+    }
+
     private static double EaseOutBounce(double value)
     {
         const double n1 = 7.5625;
@@ -165,14 +219,6 @@ internal sealed class ControlAnimator : IDisposable
         }
         value -= 2.625 / d1;
         return n1 * value * value + 0.984375;
-    }
-
-    private void Cancel(Control control)
-    {
-        if (!_active.Remove(control, out AnimationRun? existing)) return;
-        Restore(existing);
-        if (_active.Count == 0)
-            _timer.Stop();
     }
 
     private static void Restore(AnimationRun run)

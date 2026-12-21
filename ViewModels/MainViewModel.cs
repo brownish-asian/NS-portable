@@ -64,6 +64,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly AppSettings _appSettings;
     private bool _instantSearchEnabled;
     private bool _scrollWheelNavigationEnabled;
+    private int _scrollSpeed = 1;
     private string? _lastInstantSearchDraft;
     private readonly AdminSecurityService _adminSecurityService;
     private bool _adminUnlockAcceptedForCurrentCommand;
@@ -115,14 +116,12 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(BufferBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
-    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _isClassicLayout = false;
 
     public bool IsGuidedLayout => !IsClassicLayout;
     public bool GuidedHudIsVisible => IsGuidedLayout && GlobalUiVisible;
     public bool ClassicUiIsVisible => IsClassicLayout && GlobalUiVisible;
     public bool GuidedSearchPanelIsVisible => IsGuidedLayout && GlobalUiVisible && SearchUiRequestedVisible;
-    public bool HintBoxTwoIsVisible => ClassicUiIsVisible && !SearchUiRequestedVisible;
     public bool SemicolonCommandIsVisible => GuidedHudIsVisible && _linguist.getState() == State.S;
 
     // Profile visibility is layered over the app's live mode/search visibility.
@@ -300,9 +299,6 @@ public partial class MainViewModel : ViewModelBase
     private string _hintTextOne = "[space];f for help";
 
     [ObservableProperty]
-    private string _hintTextTwo = "[space];e to toggle UI";
-
-    [ObservableProperty]
     private bool _isLayoutEditing;
 
     [ObservableProperty]
@@ -314,18 +310,21 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(AliasBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
-    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _globalUiVisible = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
-    [NotifyPropertyChangedFor(nameof(HintBoxTwoIsVisible))]
     private bool _searchUiRequestedVisible;
 
     private bool _enterVisible;
     private State? _lastRenderedListState;
     private bool _lastRenderedRightListVisible;
+    private bool _hasRenderedListSurfaceState;
+    private bool _lastRenderedRightListSurfaceVisible;
+    private bool _lastRenderedBottomListSurfaceVisible;
+    private string _lastRenderedRightListItemTypes = string.Empty;
+    private string _lastRenderedBottomListItemTypes = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIncomplete))]
@@ -348,6 +347,7 @@ public partial class MainViewModel : ViewModelBase
     public event Action? AdminTerminalOpenRequested;
     public event Action? ProfileChanged;
     public event Action<State>? NavigationAnimationRequested;
+    public event Action<string, bool, bool, State>? ListSurfaceStateChanged;
 
     public MainViewModel()
     {
@@ -356,6 +356,8 @@ public partial class MainViewModel : ViewModelBase
         _appSettings = savedSettings;
         _instantSearchEnabled = savedSettings.InstantSearchEnabled;
         _scrollWheelNavigationEnabled = savedSettings.ScrollWheelNavigationEnabled;
+        _scrollSpeed = Math.Clamp(savedSettings.ScrollSpeed, 1, 20);
+        _appSettings.ScrollSpeed = _scrollSpeed;
 
         // Terminal storage is independent of Bible preferences. The profile store
         // owns its own atomic snapshot so shell files cannot corrupt settings.json.
@@ -367,8 +369,8 @@ public partial class MainViewModel : ViewModelBase
         _optionsVisible = savedSettings.LastOptionsHint;
 
         _aliasCatalogue = new AliasCatalogue(savedSettings.AliasOverrides);
-        _inputHandler = new InputHandler();
         _linguist = new Linguist(_aliasCatalogue);
+        _inputHandler = new InputHandler(_linguist);
         _database = BibleDatabase.Master(savedSettings.LastTranslationNumber);
 
         Dictionary<int, VerseReference> savedMarks = RestoreValidBookmarks(savedSettings.LastMarks);
@@ -447,14 +449,17 @@ public partial class MainViewModel : ViewModelBase
             aliasReferenceLookup: alias => _aliasCatalogue.TryResolve(alias, out int reference) ? reference : null,
             aliasForVerseLookup: reference => _aliasCatalogue.FindAlias(reference),
             aliasAssignmentHandler: AssignAlias,
-            aliasRemovalHandler: RemoveAlias);
+            aliasRemovalHandler: RemoveAlias,
+            scrollSpeed: _scrollSpeed);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
         terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
+        terminal.ScrollSpeedChanged += SetScrollSpeed;
         return terminal;
     }
 
     public bool InstantSearchEnabled => _instantSearchEnabled;
     public bool ScrollWheelNavigationEnabled => _scrollWheelNavigationEnabled;
+    public int ScrollSpeed => _scrollSpeed;
 
     /// <summary>
     /// Applies one mouse-wheel gesture to the currently selected Bible
@@ -469,7 +474,7 @@ public partial class MainViewModel : ViewModelBase
         if (state is not (State.B or State.C or State.V))
             return false;
 
-        int steps = Math.Max(1, (int)Math.Round(Math.Abs(verticalDelta)));
+        int steps = Math.Max(1, (int)Math.Round(Math.Abs(verticalDelta))) * _scrollSpeed;
         _navigator.ProcessCommand(new Command
         {
             Mode = state,
@@ -509,6 +514,9 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(GuidedSearchSurfaceIsVisible));
         OnPropertyChanged(nameof(BufferBoxIsVisible));
         OnPropertyChanged(nameof(GuidedHudSurfaceIsVisible));
+        // List surfaces are animated by the view rather than bound directly,
+        // so force a structural visibility refresh when edit mode changes.
+        ListUpdate();
     }
 
     public void SaveProfiles()
@@ -535,6 +543,7 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(GuidedHudSurfaceIsVisible));
         ProfileChanged?.Invoke();
         SaveProfiles();
+        ListUpdate();
     }
 
     private string FormatBibleReference(int encodedReference)
@@ -766,6 +775,14 @@ public partial class MainViewModel : ViewModelBase
         SaveSettings();
     }
 
+    private void SetScrollSpeed(int speed)
+    {
+        _scrollSpeed = Math.Clamp(speed, 1, 20);
+        _appSettings.ScrollSpeed = _scrollSpeed;
+        OnPropertyChanged(nameof(ScrollSpeed));
+        SaveSettings();
+    }
+
     private void SetInstantSearchEnabled(bool enabled)
     {
         if (_instantSearchEnabled == enabled)
@@ -891,9 +908,44 @@ public partial class MainViewModel : ViewModelBase
         _lastRenderedListState = currentState;
         _lastRenderedRightListVisible = RightListIsVisible;
 
+        // List animation is structural, not navigational. Scroll selection,
+        // filtering and ordinary parser updates keep the same item type and
+        // visibility, so they do not restart an animation.
+        bool rightSurfaceVisible = RightListSurfaceIsVisible;
+        bool bottomSurfaceVisible = BottomListSurfaceIsVisible;
+        string rightItemTypes = GetItemTypeSignature(RightList);
+        string bottomItemTypes = GetItemTypeSignature(BottomList);
+        bool animateRight = _hasRenderedListSurfaceState &&
+            (rightSurfaceVisible != _lastRenderedRightListSurfaceVisible ||
+             (rightSurfaceVisible && rightItemTypes != _lastRenderedRightListItemTypes));
+        bool animateBottom = _hasRenderedListSurfaceState &&
+            (bottomSurfaceVisible != _lastRenderedBottomListSurfaceVisible ||
+             (bottomSurfaceVisible && bottomItemTypes != _lastRenderedBottomListItemTypes));
+
+        if (!_hasRenderedListSurfaceState)
+        {
+            animateRight = rightSurfaceVisible;
+            animateBottom = bottomSurfaceVisible;
+        }
+
+        ListSurfaceStateChanged?.Invoke("rightlist", rightSurfaceVisible, animateRight, currentState);
+        ListSurfaceStateChanged?.Invoke("bottomlist", bottomSurfaceVisible, animateBottom, currentState);
+
+        _lastRenderedRightListSurfaceVisible = rightSurfaceVisible;
+        _lastRenderedBottomListSurfaceVisible = bottomSurfaceVisible;
+        _lastRenderedRightListItemTypes = rightItemTypes;
+        _lastRenderedBottomListItemTypes = bottomItemTypes;
+        _hasRenderedListSurfaceState = true;
+
         if (choicePanelJustBecameVisible)
             OnUserScrolledSomewhere();
     }
+
+    private static string GetItemTypeSignature(IEnumerable<object?> items) =>
+        string.Join("|", items
+            .OfType<object>()
+            .Select(item => item.GetType().FullName ?? item.GetType().Name)
+            .Distinct(StringComparer.Ordinal));
 
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
@@ -905,7 +957,6 @@ public partial class MainViewModel : ViewModelBase
     private void OnSearchUiVisibilityChanged(bool visible)
     {
         SearchUiRequestedVisible = visible;
-        OnPropertyChanged(nameof(HintBoxTwoIsVisible));
 
         // A new search session must not show the previous session's count.
         if (visible)
@@ -1085,6 +1136,7 @@ public partial class MainViewModel : ViewModelBase
         _appSettings.LastOptionsHint = _optionsVisible;
         _appSettings.InstantSearchEnabled = _instantSearchEnabled;
         _appSettings.ScrollWheelNavigationEnabled = _scrollWheelNavigationEnabled;
+        _appSettings.ScrollSpeed = _scrollSpeed;
         _appSettings.LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex];
         _appSettings.LastMarks = _navigator.BookMarks()
             .ToDictionary(
@@ -1129,18 +1181,15 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(GuidedHudIsVisible));
         OnPropertyChanged(nameof(ClassicUiIsVisible));
         OnPropertyChanged(nameof(GuidedSearchPanelIsVisible));
-        OnPropertyChanged(nameof(HintBoxTwoIsVisible));
         OnPropertyChanged(nameof(SemicolonCommandIsVisible));
 
         if (SearchUiRequestedVisible)
         {
             HintTextOne = "Press '/' again to exit Search Mode";
-            HintTextTwo = string.Empty;
         }
         else
         {
             HintTextOne = "[space];f for help";
-            HintTextTwo = IsClassicLayout ? "[space];e to toggle UI" : string.Empty;
         }
     }
 

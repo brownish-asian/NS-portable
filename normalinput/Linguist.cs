@@ -962,7 +962,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         }
 
         //actually editing the filter now
-        else if (activeFilter != null)
+        else if (activeFilter is char filter)
         {
           if (parseState == ParseState.FilterBookAlias)
           {
@@ -996,22 +996,22 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           }
           else if (parseState == ParseState.FilterQuantifier)
           {
-            return FinishFilterQuantifier(k, activeFilter.ToString());
+            return FinishFilterQuantifier(k, filter.ToString());
           }
           else if (parseState == ParseState.FilterDeciding)
           {
-            switch (activeFilter)
+            switch (filter)
             {
               case 't':
                 if (k == 'o' || k == 'n')
                 {
-                  AddFilter(activeFilter.ToString(), k.ToString(), false);
+                  AddFilter(filter.ToString(), k.ToString(), false);
                   validity = EntireCommandStatus.Valid;
                   return validity;
                 }
                 else if (k == ' ')
                 {
-                  AddFilter(activeFilter.ToString(), k.ToString(), true);
+                  AddFilter(filter.ToString(), k.ToString(), true);
                   validity = EntireCommandStatus.Valid;
                   return validity;
                 }
@@ -1023,7 +1023,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
               case 'l':
                 if (k == 'e' || k == 't' || k == 'c')
                 {
-                  AddFilter(activeFilter.ToString(), k.ToString(), false);
+                  AddFilter(filter.ToString(), k.ToString(), false);
                   validity = EntireCommandStatus.Valid;
                   return validity;
                 }
@@ -1035,7 +1035,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
               case 'o':
                 if (k == 'a' || k == 's')
                 {
-                  AddFilter(activeFilter.ToString(), k.ToString(), false);
+                  AddFilter(filter.ToString(), k.ToString(), false);
                   validity = EntireCommandStatus.Valid;
                   return validity;
                 }
@@ -1047,7 +1047,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
               case 'm':
                 if (k == 'f' || k == 't')
                 {
-                  AddFilter(activeFilter.ToString(), k.ToString(), false);
+                  AddFilter(filter.ToString(), k.ToString(), false);
                   validity = EntireCommandStatus.Valid;
                   return validity;
                 }
@@ -1208,7 +1208,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       {
         if (quantifier == 0 && k == ' ')
         {
-          AddFilter(activeFilter.ToString(), " ", true);
+          AddFilter(whichFilter, " ", true);
           validity = EntireCommandStatus.Valid;
           return validity;
         }

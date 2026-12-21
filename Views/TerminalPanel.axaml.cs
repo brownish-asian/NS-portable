@@ -254,6 +254,7 @@ public partial class TerminalPanel : UserControl
             VimMode.Normal => "-- NORMAL --",
             VimMode.Insert => "-- INSERT --",
             VimMode.CommandLine => "-- COMMAND --",
+            VimMode.SearchPrompt => "-- SEARCH --",
             _ => string.Empty
         };
 
@@ -262,12 +263,15 @@ public partial class TerminalPanel : UserControl
             ? position
             : $"{_vimEditor.StatusMessage}    {position}";
 
-        bool commandMode = _vimEditor.Mode == VimMode.CommandLine;
-        VimCommandRow.IsVisible = commandMode;
+        bool promptMode = _vimEditor.Mode is VimMode.CommandLine or VimMode.SearchPrompt;
+        VimCommandRow.IsVisible = promptMode;
+        VimCommandPrefix.Text = _vimEditor.Mode == VimMode.SearchPrompt
+            ? _vimEditor.SearchPromptPrefix
+            : ":";
 
         if (_lastVimMode != _vimEditor.Mode)
         {
-            if (commandMode)
+            if (promptMode)
             {
                 VimCommandInput.Text = string.Empty;
                 VimCommandInput.Focus();
@@ -377,7 +381,7 @@ public partial class TerminalPanel : UserControl
 
         if (e.Key == Key.Escape)
         {
-            _vimEditor.CancelCommandLine();
+            _vimEditor.Escape();
             e.Handled = true;
             UpdateVimDisplay();
             return;
@@ -385,7 +389,13 @@ public partial class TerminalPanel : UserControl
 
         if (e.Key == Key.Enter)
         {
-            bool shouldClose = _vimEditor.ExecuteColonCommand(VimCommandInput.Text ?? string.Empty);
+            bool shouldClose = _vimEditor.Mode == VimMode.CommandLine
+                ? _vimEditor.ExecuteColonCommand(VimCommandInput.Text ?? string.Empty)
+                : false;
+
+            if (_vimEditor.Mode == VimMode.SearchPrompt)
+                _vimEditor.ExecuteSearch(VimCommandInput.Text ?? string.Empty);
+
             e.Handled = true;
             if (shouldClose) CloseVimEditor();
             else UpdateVimDisplay();
@@ -466,7 +476,7 @@ public partial class TerminalPanel : UserControl
             }
 
             var files = await clipboard.TryGetFilesAsync();
-            IStorageItem? firstFile = files.FirstOrDefault();
+            IStorageItem? firstFile = files?.FirstOrDefault();
             if (firstFile is not null && firstFile.Path.IsFile && ImageAssetStore.IsImageFile(firstFile.Path.LocalPath))
             {
                 _viewModel.AddExternalResponse(_viewModel.ImportImage(name, firstFile.Path.LocalPath));

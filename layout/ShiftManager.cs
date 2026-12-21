@@ -18,8 +18,7 @@ public sealed class ShiftManager
     {
         if (!deltaX.HasValue && !deltaY.HasValue) throw new ArgumentException("At least one shift value must be supplied.");
         Config config = GetConfig(control);
-        config.SetPosition(deltaX.HasValue ? config.Left + deltaX.Value : null,
-            deltaY.HasValue ? config.Top + deltaY.Value : null);
+        config.ShiftPosition(deltaX, deltaY);
     }
 
     public void SetLayout(UserInterface control, double left, double top, double width, double height) =>
