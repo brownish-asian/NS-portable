@@ -197,7 +197,9 @@ public sealed class Config : Data
         ValidateColour(accent, "Accent");
 
         Top = top; Left = left; Right = right; Width = width; Height = height; FontSize = font; ContentScale = scale; Size = size; IsVisible = visible;
-        TextAlignment = alignment;
+        // The mode label shares BufferBox's right edge and therefore must
+        // keep its text right-aligned. Normalize older saved profiles too.
+        TextAlignment = Identifier == UserInterface.ModeBox ? "Right" : alignment;
         Foreground = foreground;
         Background = background;
         BorderBrush = border;
@@ -212,7 +214,7 @@ public sealed class Config : Data
             case UserInterface.TranslationBox: Left = 96; Top = 162; FontSize = 40; Foreground = "#FFEEFF36"; break;
             case UserInterface.FrequencyBox: Left = 1650; Top = 900; Width = 240; FontSize = 17; Foreground = "#FF9FCBDF"; break;
             case UserInterface.AliasBox: Left = 100; Top = 1040; Width = 1920; FontSize = 17; Foreground = "#FF54C8FF"; break;
-            case UserInterface.ModeBox: Right = 40; Top = 940; Width = 300; FontSize = 24; break;
+            case UserInterface.ModeBox: Right = 40; Top = 940; Width = 300; FontSize = 24; TextAlignment = "Right"; break;
             case UserInterface.VerseBox: Left = 96; Top = 230; Width = 1728; Height = 800; FontSize = 90; TextAlignment = "Center"; break;
             case UserInterface.GuidedHud: Left = 1400; Top = 972; Width = 480; Height = 108; Foreground = "#FF000000"; Background = "#00000000"; BorderBrush = "#FF68788C"; Accent = "#FFE5B94F"; break;
             case UserInterface.RightList: Left = 1830; Top = 173; Width = 90; Height = 700; Foreground = "#FFF1F5F9"; Background = "#00000000"; Accent = "#FFEEFF36"; break;

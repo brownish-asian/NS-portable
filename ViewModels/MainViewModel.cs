@@ -672,14 +672,13 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-        // Translate first, then intercept the resulting character. This is
-        // deliberately layout-independent: Avalonia may report different OEM
-        // key values on different keyboard layouts even though the typed
-        // character is '?'. Match WPF by toggling in every parser mode and
-        // never sending the toggle character into the search/command parser.
+        // Translate first so '?' remains keyboard-layout independent. It is
+        // a hint toggle only during ordinary navigation; search states must
+        // receive it as user input (notably in the Query state).
         char input = _inputHandler.ProcessKey(e);
 
-        if (input == '?')
+        if (input == '?' &&
+            _linguist.getState() is not (State.Query or State.Filter or State.Choice))
         {
             ToggleNavigationHints();
             return;
