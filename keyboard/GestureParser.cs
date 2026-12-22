@@ -98,6 +98,57 @@ public static class GestureParser
         return string.Join("+", parts);
     }
 
+    /// <summary>
+    /// Formats a gesture for visible shortcut labels. This is presentation
+    /// only; resolving and parsing continue to use physical Key values.
+    /// </summary>
+    public static string FormatForDisplay(Gesture gesture)
+    {
+        var parts = new List<string>(5);
+        bool shift = gesture.Modifiers.HasFlag(KeyModifiers.Shift);
+
+        if (gesture.Modifiers.HasFlag(KeyModifiers.Control)) parts.Add("Ctrl");
+        if (gesture.Modifiers.HasFlag(KeyModifiers.Alt)) parts.Add("Alt");
+        if (gesture.Modifiers.HasFlag(KeyModifiers.Meta)) parts.Add("Meta");
+
+        string keyName = gesture.Key switch
+        {
+            Key.OemQuestion => shift ? "?" : "/",
+            Key.OemSemicolon => shift ? ":" : ";",
+            Key.OemComma => shift ? "<" : ",",
+            Key.OemPeriod => shift ? ">" : ".",
+            Key.OemQuotes => shift ? "\"" : "'",
+            Key.OemOpenBrackets => shift ? "{" : "[",
+            Key.OemCloseBrackets => shift ? "}" : "]",
+            Key.OemPlus => shift ? "+" : "=",
+            Key.OemMinus => shift ? "_" : "-",
+            Key.OemBackslash => shift ? "|" : "\\",
+            _ => KeyNames.TryGetValue(gesture.Key, out string? name)
+                ? name
+                : FormatKeyName(gesture.Key)
+        };
+
+        // Unshifted letter keys are shown in their normal text form, matching
+        // the legacy navigation hints and quantifier aliases.
+        string enumKeyName = gesture.Key.ToString();
+        if (enumKeyName.Length == 1 && char.IsLetter(enumKeyName[0]))
+            keyName = shift ? enumKeyName.ToUpperInvariant() : enumKeyName.ToLowerInvariant();
+
+        // The shifted punctuation glyph already communicates the Shift key.
+        // For all other keys, preserve the explicit modifier in the label.
+        if (shift && gesture.Key is not (
+                Key.OemQuestion or Key.OemSemicolon or Key.OemComma or
+                Key.OemPeriod or Key.OemQuotes or Key.OemOpenBrackets or
+                Key.OemCloseBrackets or Key.OemPlus or Key.OemMinus or
+                Key.OemBackslash))
+        {
+            parts.Insert(gesture.Modifiers.HasFlag(KeyModifiers.Control) ? 1 : 0, "Shift");
+        }
+
+        parts.Add(keyName);
+        return string.Join("+", parts);
+    }
+
     private static bool TryParseModifier(string token, out KeyModifiers modifier)
     {
         modifier = token.ToUpperInvariant() switch

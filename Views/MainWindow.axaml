@@ -116,7 +116,7 @@
                         FontFamily="Consolas"
                         FontSize="15"
                         FontWeight="Bold"
-                        Text="{Binding Char}"
+                        Text="{Binding Shortcut}"
                         TextAlignment="Center">
                         <TextBlock.Styles>
                             <Style Selector="TextBlock">
@@ -379,7 +379,7 @@
 
                 <!--
                     The horizontal bottom list switches between active search
-                    filters and the SPACE / j / k movement endings. Manager owns
+                    filters and the configured semantic movement endings. Manager owns
                     its contents and visibility; this view only presents them.
                 -->
                 <Border
@@ -487,7 +487,7 @@
                     FontWeight="Bold"
                     Foreground="#FFEEFF36"
                     IsVisible="{Binding RefreshSearchBoxIsVisible}"
-                    Text="Press [Enter] to refresh search"
+                    Text="{Binding SearchRefreshPromptText}"
                     TextAlignment="Center" />
 
                 <Border

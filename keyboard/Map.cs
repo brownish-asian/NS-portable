@@ -83,6 +83,26 @@ public sealed class Map
             .OrderBy(GestureParser.Format, StringComparer.Ordinal)
             .ToArray();
 
+    /// <summary>
+    /// Returns only gestures that resolve to this action in the supplied
+    /// context. Conflicting or globally-shadowed bindings are not presented
+    /// as shortcuts for an action they would not invoke.
+    /// </summary>
+    public IReadOnlyList<Gesture> GetEffectiveGestures(
+        ActionId actionId,
+        KeyboardContext context) =>
+        GetBindings(actionId)
+            .Select(binding => binding.Gesture)
+            .Distinct()
+            .Where(gesture =>
+                TryResolve(context, gesture, out KeyBind? resolved) &&
+                resolved?.ActionId == actionId)
+            .OrderBy(GestureParser.Format, StringComparer.Ordinal)
+            .ToArray();
+
+    public IReadOnlyList<Gesture> GetEffectiveGestures(ActionId actionId, Context context) =>
+        GetEffectiveGestures(actionId, new KeyboardContext(context));
+
     public IReadOnlyList<BindingConflict> GetConflicts()
     {
         var conflicts = new List<BindingConflict>();

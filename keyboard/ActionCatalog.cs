@@ -87,6 +87,41 @@ public sealed class ActionCatalog
         return options.OrderBy(pair => pair.Value).ToArray();
     }
 
+    /// <summary>
+    /// Returns the semantic movement-quantity actions used by the navigation
+    /// suggestion list. Physical gestures are supplied by the active Map,
+    /// rather than by the parser's legacy character aliases.
+    /// </summary>
+    public IReadOnlyList<(ActionId ActionId, int Quantity, bool IsFastQuantifier)>
+        GetMovementQuantifierActions(bool includeFast)
+    {
+        var options = new List<(ActionId ActionId, int Quantity, bool IsFastQuantifier)>();
+
+        foreach (ActionDefinition definition in _definitions.Values)
+        {
+            if (!ActionIds.TryGetQuantifierValue(
+                    definition.Id,
+                    out int quantity,
+                    out bool isFastQuantifier))
+            {
+                continue;
+            }
+
+            if (isFastQuantifier && !includeFast)
+                continue;
+
+            // Match the existing suggestion ordering: when fast quantities
+            // are available, regular zero is omitted and every other quantity
+            // remains in ascending numeric order.
+            if (includeFast && !isFastQuantifier && quantity == 0)
+                continue;
+
+            options.Add((definition.Id, quantity, isFastQuantifier));
+        }
+
+        return options.OrderBy(option => option.Quantity).ToArray();
+    }
+
     public bool TryGetRegularQuantifierValue(char alias, out int value)
     {
         foreach (KeyValuePair<char, int> pair in RegularQuantifierKeys)

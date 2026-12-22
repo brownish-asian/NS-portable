@@ -1,11 +1,15 @@
-namespace navigationshurely.list
+using navigationshurely.keyboard;
+
+namespace navigationshurely.list;
+
+/// <summary>
+/// A semantic navigation quantity suggestion with its currently effective
+/// keyboard shortcut. The suggestion does not depend on a character alias.
+/// </summary>
+public sealed class QuantifierEntry
 {
-  public class QuantifierEntry 
-  {
-    public char Char { get; set; }
-    public int Quantity { get; set; }
-    public bool IsFastQuantifier { get; set; }
-  };
+    public ActionId ActionId { get; init; }
+    public string Shortcut { get; init; } = string.Empty;
+    public int Quantity { get; init; }
+    public bool IsFastQuantifier { get; init; }
 }
-
-

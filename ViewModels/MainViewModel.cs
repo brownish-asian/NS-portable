@@ -299,7 +299,10 @@ public partial class MainViewModel : ViewModelBase
     private bool _hintsAreVisible = true;
 
     [ObservableProperty]
-    private string _hintTextOne = "[space];f for help";
+    private string _hintTextOne = string.Empty;
+
+    [ObservableProperty]
+    private string _searchRefreshPromptText = string.Empty;
 
     [ObservableProperty]
     private bool _isLayoutEditing;
@@ -416,10 +419,12 @@ public partial class MainViewModel : ViewModelBase
             _linguist,
             _navigator,
             _database,
+            _keyboardMapService,
             _optionsVisible,
             IsGuidedLayout);
 
         _manager.ListChanged += ListUpdate;
+        _keyboardMapService.ActiveMapChanged += OnKeyboardMapChanged;
         _navigator.DisplaySearchResults += OnSearchResultsDisplayed;
         _navigator.UserScrolledSomewhere += OnUserScrolledSomewhere;
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
@@ -437,6 +442,7 @@ public partial class MainViewModel : ViewModelBase
         _linguist.QuitRequested += () => ExitRequested?.Invoke();
 
         RefreshProfileBrushes();
+        UpdateSearchHintsAndPromptVisibility();
         UpdateSearchVisualState();
         SetBackgroundImage();
     }
@@ -923,6 +929,7 @@ public partial class MainViewModel : ViewModelBase
 
         GuidedCommandBackgroundBrush = GetCommandBackground(BufferState);
         UpdateGuidedInterface(BufferText, currentState);
+        UpdateSearchHintsAndPromptVisibility();
         AdjustVerseFontSize();
         _manager.UpdateList();
         UpdateSearchVisualState();
@@ -1208,6 +1215,7 @@ public partial class MainViewModel : ViewModelBase
     {
         _linguist.AdminSession -= HandleAdminSessionRequested;
         _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
+        _keyboardMapService.ActiveMapChanged -= OnKeyboardMapChanged;
         foreach (Bitmap bitmap in _backgroundCache.Values)
             bitmap.Dispose();
 
@@ -1230,14 +1238,77 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(GuidedSearchPanelIsVisible));
         OnPropertyChanged(nameof(SemicolonCommandIsVisible));
 
+        UpdateKeyboardInstructionText();
+    }
+
+    private void OnKeyboardMapChanged(Map _)
+    {
+        // Manager listens to the same event and rebuilds the suggestion lists.
+        // Refresh the separately rendered instruction labels here.
+        UpdateKeyboardInstructionText();
+    }
+
+    private void UpdateKeyboardInstructionText()
+    {
+        Context currentContext = _linguist.GetKeyboardContext();
+
         if (SearchUiRequestedVisible)
         {
-            HintTextOne = "Press '/' again to exit Search Mode";
+            string exitShortcut = GetShortcutLabel(new ActionId(ActionIds.SearchExit), currentContext);
+            HintTextOne = string.IsNullOrWhiteSpace(exitShortcut)
+                ? string.Empty
+                : $"Press '{exitShortcut}' again to exit Search Mode";
         }
         else
         {
-            HintTextOne = "[space];f for help";
+            // Keep the original hint's meaning, but read each shortcut from
+            // the contexts in which those semantic actions are actually used.
+            State navigationState = _linguist.getState();
+            Context modeStartContext = navigationState switch
+            {
+                State.B => Context.MainBookStart,
+                State.C => Context.MainChapterStart,
+                State.S => Context.MainSemicolonStart,
+                _ => Context.MainVerseStart
+            };
+            string absoluteShortcut = navigationState switch
+            {
+                State.C => GetShortcutLabel(new ActionId(ActionIds.MoveAbsolute), Context.MainChapterQuantifier),
+                State.V => GetShortcutLabel(new ActionId(ActionIds.MoveAbsolute), Context.MainVerseQuantifier),
+                _ => string.Empty
+            };
+            string semicolonShortcut = GetShortcutLabel(new ActionId(ActionIds.ModeSemicolon), modeStartContext);
+            string helpShortcut = GetShortcutLabel(new ActionId(ActionIds.HelpOpen), Context.MainSemicolonStart);
+
+            string absoluteHint = string.IsNullOrWhiteSpace(absoluteShortcut)
+                ? string.Empty
+                : $"[{absoluteShortcut}]";
+            string helpHint = string.IsNullOrWhiteSpace(semicolonShortcut) ||
+                              string.IsNullOrWhiteSpace(helpShortcut)
+                ? string.Empty
+                : semicolonShortcut == ";"
+                    ? $"{semicolonShortcut}{helpShortcut} for help"
+                    : $"{semicolonShortcut} then {helpShortcut} for help";
+
+            HintTextOne = absoluteHint + helpHint;
         }
+
+        string submitShortcut = GetShortcutLabel(new ActionId(ActionIds.SearchSubmit), currentContext);
+        SearchRefreshPromptText = string.IsNullOrWhiteSpace(submitShortcut)
+            ? string.Empty
+            : $"Press [{submitShortcut}] to refresh search";
+    }
+
+    private string GetShortcutLabel(ActionId actionId, params Context[] contexts)
+    {
+        string[] shortcuts = contexts
+            .SelectMany(context => _keyboardMapService.GetEffectiveGestures(actionId, context))
+            .Distinct()
+            .OrderBy(GestureParser.Format, StringComparer.Ordinal)
+            .Select(GestureParser.FormatForDisplay)
+            .ToArray();
+
+        return string.Join(" / ", shortcuts);
     }
 
     private void OnSearchResultsDisplayed(State state)
@@ -1511,35 +1582,9 @@ public partial class MainViewModel : ViewModelBase
                 break;
 
             case QuantifierEntry clickedQuantifier:
-                EntireCommandStatus quantifierStatus;
-                if (_linguist.getState() == State.Choice)
-                {
-                    // Search Choice keeps its existing character-driven parser
-                    // until Stage 3.
-                    quantifierStatus = _linguist.Feed(clickedQuantifier.Char);
-                }
-                else
-                {
-                    ActionId quantifierAction = clickedQuantifier.IsFastQuantifier
-                        ? ActionIds.FastQuantifier(clickedQuantifier.Quantity)
-                        : ActionIds.Quantifier(clickedQuantifier.Quantity);
-                    quantifierStatus = _linguist.FeedAction(quantifierAction, clickedQuantifier.Char);
-                }
-
-                if (quantifierStatus == EntireCommandStatus.Valid)
-                {
-                    Command? command = _linguist.TakeCommand();
-                    if (command is not null)
-                    {
-                        _navigator.ProcessCommand(command);
-                        NavigationAnimationRequested?.Invoke(command.Mode);
-                        InterfaceUpdate(commandWasProcessedByNavigator: true);
-                        SaveSettings();
-                        break;
-                    }
-                }
-
-                InterfaceUpdate();
+                // A list click invokes the same semantic action as its active
+                // shortcut, without fabricating a physical key event.
+                HandleInputAction(clickedQuantifier.ActionId);
                 break;
 
             case AliasSuggestion clickedAlias:
@@ -1563,25 +1608,7 @@ public partial class MainViewModel : ViewModelBase
         switch (item)
         {
             case MovementEnderEntry movementEnder:
-                if (_linguist.getState() == State.Choice)
-                {
-                    // Search Choice remains on the legacy character route.
-                    HandleInputCharacter(movementEnder.Character);
-                    break;
-                }
-
-                ActionId movementAction = movementEnder.Character switch
-                {
-                    ' ' => new ActionId(ActionIds.MoveAbsolute),
-                    'j' => new ActionId(ActionIds.MoveDown),
-                    'k' => new ActionId(ActionIds.MoveUp),
-                    _ => default
-                };
-
-                if (!string.IsNullOrWhiteSpace(movementAction.Value))
-                    HandleInputAction(movementAction, movementEnder.Character);
-                else
-                    HandleInputCharacter(movementEnder.Character);
+                HandleInputAction(movementEnder.ActionId);
                 break;
 
             case string filterLabel:

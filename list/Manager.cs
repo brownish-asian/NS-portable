@@ -6,6 +6,7 @@ using System.Linq;
 using navigationshurely.data;
 using navigationshurely.normalinput;
 using navigationshurely.normalmodels;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.list;
 
@@ -19,6 +20,7 @@ public class Manager
     private readonly Linguist _linguist;
     private readonly Navigator _navigator;
     private readonly BibleDatabase _database;
+    private readonly MapService _keyboardMapService;
 
     // These control which type of list is currently allowed.
     private bool _globalUiVisible = true;
@@ -27,11 +29,11 @@ public class Manager
     private bool _optionsVisible = true;
     private bool _isGuidedLayout = true;
 
-    private static readonly MovementEnderEntry[] MovementEnderOptions =
+    private static readonly (ActionId ActionId, string Meaning)[] MovementEnderOptions =
     [
-        new() { Character = ' ', Shortcut = "SPACE", Meaning = " - absolute" },
-        new() { Character = 'j', Shortcut = "j", Meaning = " - down" },
-        new() { Character = 'k', Shortcut = "k", Meaning = " - up" }
+        (new ActionId(ActionIds.MoveAbsolute), " - absolute"),
+        (new ActionId(ActionIds.MoveDown), " - down"),
+        (new ActionId(ActionIds.MoveUp), " - up")
     ];
 
     // Main (right-hand) list. It is intentionally mixed-type because it
@@ -51,12 +53,14 @@ public class Manager
         Linguist linguist,
         Navigator navigator,
         BibleDatabase database,
+        MapService keyboardMapService,
         bool optionsVisible = true,
         bool isGuidedLayout = true)
     {
         _linguist = linguist;
         _navigator = navigator;
         _database = database;
+        _keyboardMapService = keyboardMapService;
         _optionsVisible = optionsVisible;
         _isGuidedLayout = isGuidedLayout;
 
@@ -64,6 +68,7 @@ public class Manager
         _linguist.SearchUiVisibilityChanged += OnSearchUiVisibilityChanged;
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
         _navigator.FiltersHaveChanged += OnFiltersHaveChanged;
+        _keyboardMapService.ActiveMapChanged += OnKeyboardMapChanged;
 
         UpdateList();
     }
@@ -91,6 +96,11 @@ public class Manager
     }
 
     private void OnFiltersHaveChanged()
+    {
+        UpdateList();
+    }
+
+    private void OnKeyboardMapChanged(Map _)
     {
         UpdateList();
     }
@@ -179,8 +189,16 @@ public class Manager
         }
         else if (showMovementEnders)
         {
-            foreach (MovementEnderEntry option in MovementEnderOptions)
-                newItems.Add(option);
+            Context context = _linguist.GetKeyboardContext();
+            foreach ((ActionId actionId, string meaning) in MovementEnderOptions)
+            {
+                newItems.Add(new MovementEnderEntry
+                {
+                    ActionId = actionId,
+                    Shortcut = GetShortcut(actionId, context),
+                    Meaning = meaning
+                });
+            }
         }
 
         BottomItems = new ObservableCollection<object?>(newItems);
@@ -215,14 +233,17 @@ public class Manager
         // CHAPTER / VERSE MODE
         if (IsChapterOrVerseMode(currentState))
         {
-            var quantifiers = _linguist.GetMovementQuantifierOptions();
-            foreach (var quantifier in quantifiers)
+            Context context = _linguist.GetKeyboardContext();
+            bool includeFast = context is Context.MainChapterStart or Context.MainVerseStart;
+
+            foreach (var quantifier in _keyboardMapService.Catalog.GetMovementQuantifierActions(includeFast))
             {
                 items.Add(new QuantifierEntry
                 {
-                    Char = quantifier.Key,
-                    Quantity = quantifier.Value,
-                    IsFastQuantifier = quantifier.Value >= 10
+                    ActionId = quantifier.ActionId,
+                    Shortcut = GetShortcut(quantifier.ActionId, context),
+                    Quantity = quantifier.Quantity,
+                    IsFastQuantifier = quantifier.IsFastQuantifier
                 });
             }
             return;
@@ -236,6 +257,10 @@ public class Manager
         foreach (AliasSuggestion suggestion in _navigator.GetAliasSuggestions(aliasPrefix))
             items.Add(suggestion);
     }
+
+    private string GetShortcut(ActionId actionId, Context context) =>
+        string.Join(" / ", _keyboardMapService.GetEffectiveGestures(actionId, context)
+            .Select(GestureParser.FormatForDisplay));
 
     private static bool IsChapterOrVerseMode(State currentState) =>
         currentState == State.C || currentState == State.V;

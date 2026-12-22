@@ -177,6 +177,9 @@ public sealed class MapService
     public IReadOnlyList<Gesture> GetConfiguredGestures(ActionId actionId) =>
         ActiveMap.GetConfiguredGestures(actionId);
 
+    public IReadOnlyList<Gesture> GetEffectiveGestures(ActionId actionId, Context context) =>
+        ActiveMap.GetEffectiveGestures(actionId, context);
+
     public IReadOnlyList<BindingConflict> DetectConflicts() => ActiveMap.GetConflicts();
 
     private string? ValidateActionContext(Context context, ActionId actionId)
