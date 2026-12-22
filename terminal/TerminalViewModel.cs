@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using navigationshurely.profiling;
 using navigationshurely.security;
 using navigationshurely.admininput;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.terminal;
 
@@ -72,12 +73,13 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         Func<int, string?>? aliasForVerseLookup = null,
         Action<string, int>? aliasAssignmentHandler = null,
         Action<string>? aliasRemovalHandler = null,
-        int scrollSpeed = 1)
+        int scrollSpeed = 1,
+        KeyboardCommandService? keyboardCommandService = null)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
         _librarian = _profiles.Librarian;
-        _processor = new Processor(_librarian, GetHistoryText)
+        _processor = new Processor(_librarian, GetHistoryText, keyboardCommandService)
         {
             InstantSearchEnabled = instantSearchEnabled,
             ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled,

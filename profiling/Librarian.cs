@@ -17,6 +17,7 @@ public sealed class Librarian : StorageFacility
 
     public Profile CurrentProfile => _currentProfile;
     public event Action<Profile>? ProfileChanged;
+    public event Action<Profile, string>? ProfileTextFileChanged;
     public void NotifyProfileChanged() => ProfileChanged?.Invoke(_currentProfile);
 
     public Librarian(string name = "home") : base(NormalizeRootName(name))
@@ -141,7 +142,13 @@ public sealed class Librarian : StorageFacility
         if (string.IsNullOrWhiteSpace(path)) return "touch: missing file name.";
         if (TryResolve(path, out _, out _)) return string.Empty;
         if (!TryResolveParent(path, out StorageFacility? parent, out string name, out string error)) return $"touch: {error}";
-        try { parent!.AddData(new TextFile(name)); return string.Empty; }
+        try
+        {
+            var file = new TextFile(name);
+            parent!.AddData(file);
+            NotifyProfileTextFileChanged(file);
+            return string.Empty;
+        }
         catch (Exception ex) { return $"touch: {ex.Message}"; }
     }
 
@@ -200,13 +207,19 @@ public sealed class Librarian : StorageFacility
             try
             {
                 if (existing is Config config) { config.ChangeInfo(append ? config.Info + "\n" + content : content); ProfileChanged?.Invoke(_currentProfile); return string.Empty; }
-                if (existing is TextFile file) { file.Write(content, append); return string.Empty; }
+                if (existing is TextFile file) { file.Write(content, append); NotifyProfileTextFileChanged(file); return string.Empty; }
                 return $"'{path}' is not a writable file.";
             }
             catch (Exception ex) { return $"write: {ex.Message}"; }
         }
         if (!TryResolveParent(path, out StorageFacility? parent, out string name, out string error)) return $"write: {error}";
-        try { parent!.AddData(new TextFile(name, content)); return string.Empty; }
+        try
+        {
+            var file = new TextFile(name, content);
+            parent!.AddData(file);
+            NotifyProfileTextFileChanged(file);
+            return string.Empty;
+        }
         catch (Exception ex) { return $"write: {ex.Message}"; }
     }
 
@@ -216,6 +229,9 @@ public sealed class Librarian : StorageFacility
         if (ReferenceEquals(item, this)) return "rm: cannot remove the filesystem root.";
         if (item is Profile profile && ReferenceEquals(profile, _currentProfile)) return "rm: cannot remove the active profile.";
         if (item is Config && item.GetOwner() is Profile) return "rm: profile configuration files are required by the layout system.";
+        if (item is TextFile requiredFile && item.GetOwner() is Profile &&
+            string.Equals(requiredFile.Title, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
+            return "rm: keybindings.conf is required by the profile keyboard system.";
         if (item is StorageFacility directory && IsWithin(_workingDirectory, directory)) return "rm: cannot remove the current directory or one of its parents.";
         if (item is StorageFacility && !recursive) return $"rm: '{path}' is a directory. Use -r to remove it.";
         if (item.GetOwner() is not StorageFacility parent) return "rm: cannot find the containing directory.";
@@ -284,6 +300,9 @@ public sealed class Librarian : StorageFacility
         if (ReferenceEquals(source, this)) return "mv: cannot move the filesystem root.";
         if (source is Profile active && ReferenceEquals(active, _currentProfile)) return "mv: cannot move the active profile.";
         if (source is Config && source.GetOwner() is Profile) return "mv: profile configuration files must remain in their profile root.";
+        if (source is TextFile keyboardFile && source.GetOwner() is Profile &&
+            string.Equals(keyboardFile.Title, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
+            return "mv: keybindings.conf must remain in its profile root.";
         if (source is StorageFacility sourceDir && IsWithin(_workingDirectory, sourceDir)) return "mv: cannot move the current directory or one of its parents.";
         if (!TryGetDestination(source, destinationPath, out StorageFacility? destination, out string name, out error)) return $"mv: {error}";
         Data? collision = destination!.GetData(name);
@@ -417,6 +436,13 @@ public sealed class Librarian : StorageFacility
     {
         foreach (UserInterface control in Enum.GetValues(typeof(UserInterface)))
             if (profile.AskForConfig(control.ToString()) == null) profile.AddData(new Config(control));
+        profile.EnsureKeyboardConfigurationFile();
+    }
+
+    private void NotifyProfileTextFileChanged(TextFile file)
+    {
+        if (file.GetOwner() is Profile owner)
+            ProfileTextFileChanged?.Invoke(owner, file.Title);
     }
 
     private static FileSystemEntrySnapshot CreateSnapshot(Data item)
@@ -579,6 +605,11 @@ public sealed class Librarian : StorageFacility
     private bool TryGetStartingDirectory(ref string? path, [NotNullWhen(true)] out StorageFacility? start, out string error)
     {
         error = string.Empty; path = (path ?? string.Empty).Replace('\\', '/');
+        if (string.Equals(path, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
+        {
+            start = _currentProfile;
+            return true;
+        }
         if (string.IsNullOrWhiteSpace(path) || path == "~") { start = path == "~" || string.IsNullOrWhiteSpace(path) ? _currentProfile : _workingDirectory; path = string.Empty; return true; }
         string rootPath = Title;
         if (path == rootPath) { start = this; path = string.Empty; return true; }

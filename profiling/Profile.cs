@@ -7,6 +7,31 @@ namespace navigationshurely.profiling;
 /// <summary>A named profile directory containing each surface's .config file.</summary>
 public sealed class Profile : StorageFacility
 {
+    public const string KeyboardConfigurationFileName = "keybindings.conf";
+    private const string DefaultKeyboardConfiguration =
+        "# NavigationShurely Keyboard Configuration\n" +
+        "# Lines: bind <action-id> <gesture> [context] | unbind <action-id>\n";
+
+    /// <summary>The profile-owned, human-editable keyboard configuration file.</summary>
+    public TextFile KeyboardConfigurationFile
+    {
+        get
+        {
+            if (GetData(KeyboardConfigurationFileName) is TextFile existing)
+                return existing;
+
+            Data? conflictingEntry = GetData(KeyboardConfigurationFileName);
+            if (conflictingEntry is not null)
+                RemoveData(conflictingEntry);
+
+            var created = new TextFile(KeyboardConfigurationFileName, DefaultKeyboardConfiguration);
+            AddData(created);
+            return created;
+        }
+    }
+
+    /// <summary>Ensures legacy snapshots and profile resets own the keyboard file.</summary>
+    internal void EnsureKeyboardConfigurationFile() => _ = KeyboardConfigurationFile;
 
     /// <summary>The profile's currently selected background. Full file paths or builtin:&lt;asset&gt; tokens are supported.</summary>
     public string BackgroundImagePath { get; set; } = string.Empty;
@@ -133,5 +158,6 @@ public sealed class Profile : StorageFacility
         foreach (UserInterface control in Enum.GetValues(typeof(UserInterface))) AddData(new Config(control));
         AnimationDefaultsInitialized = false;
         EnsureDefaultAnimations();
+        EnsureKeyboardConfigurationFile();
     }
 }

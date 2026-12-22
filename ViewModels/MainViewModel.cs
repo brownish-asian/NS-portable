@@ -84,6 +84,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly Manager _manager;
     private readonly ProfileManager _profileManager;
     private readonly MapService _keyboardMapService;
+    private readonly KeyboardCommandService _keyboardCommandService;
     private readonly Resolver _keyboardResolver;
 
     [ObservableProperty]
@@ -376,6 +377,7 @@ public partial class MainViewModel : ViewModelBase
 
         _aliasCatalogue = new AliasCatalogue(savedSettings.AliasOverrides);
         _keyboardMapService = new MapService();
+        _keyboardCommandService = new KeyboardCommandService(_profileManager.Librarian, _keyboardMapService);
         _keyboardResolver = new Resolver();
         _linguist = new Linguist(_aliasCatalogue, _keyboardMapService.Catalog);
         _inputHandler = new InputHandler(_linguist);
@@ -461,7 +463,8 @@ public partial class MainViewModel : ViewModelBase
             aliasForVerseLookup: reference => _aliasCatalogue.FindAlias(reference),
             aliasAssignmentHandler: AssignAlias,
             aliasRemovalHandler: RemoveAlias,
-            scrollSpeed: _scrollSpeed);
+            scrollSpeed: _scrollSpeed,
+            keyboardCommandService: _keyboardCommandService);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
         terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
         terminal.ScrollSpeedChanged += SetScrollSpeed;
@@ -1216,6 +1219,7 @@ public partial class MainViewModel : ViewModelBase
         _linguist.AdminSession -= HandleAdminSessionRequested;
         _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
         _keyboardMapService.ActiveMapChanged -= OnKeyboardMapChanged;
+        _keyboardCommandService.Dispose();
         foreach (Bitmap bitmap in _backgroundCache.Values)
             bitmap.Dispose();
 

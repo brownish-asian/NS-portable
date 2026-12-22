@@ -5,14 +5,16 @@ using System.Linq;
 namespace navigationshurely.keyboard;
 
 /// <summary>
-/// Owns the factory-default and active keyboard maps. Mutations are atomic;
-/// conflicting bindings are retained and resolved deterministically by Map.
+/// Owns the factory-default and active keyboard maps. Profile configuration
+/// overrides are retained independently from the immutable resolved Map.
+/// Conflicts are allowed and resolved deterministically by Map.
 /// </summary>
 public sealed class MapService
 {
     private readonly object _sync = new();
     private readonly ActionCatalog _catalog;
     private readonly Map _factoryDefaultMap;
+    private readonly Dictionary<ActionId, KeyBind[]> _explicitOverrides = new();
     private Map _activeMap;
 
     public event Action<Map>? ActiveMapChanged;
@@ -51,6 +53,49 @@ public sealed class MapService
         return binding;
     }
 
+    public IReadOnlyDictionary<ActionId, IReadOnlyList<KeyBind>> GetExplicitOverrides()
+    {
+        lock (_sync)
+        {
+            return _explicitOverrides.ToDictionary(
+                pair => pair.Key,
+                pair => (IReadOnlyList<KeyBind>)Array.AsReadOnly(pair.Value.ToArray()));
+        }
+    }
+
+    /// <summary>Applies a parsed profile configuration in one atomic map update.</summary>
+    public void LoadConfiguration(KeyboardConfigParseResult configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var proposed = new Dictionary<ActionId, KeyBind[]>();
+        foreach ((ActionId actionId, IReadOnlyList<KeyBind> bindings) in configuration.Overrides)
+        {
+            if (!_catalog.TryGet(actionId, out ActionDefinition? definition) || definition is null)
+                continue;
+            KeyBind[] supplied = bindings.ToArray();
+            if (supplied.Any(binding => binding.ActionId != actionId || !definition.Contexts.Contains(binding.Context)))
+                continue;
+            proposed[actionId] = supplied;
+        }
+
+        Map changed;
+        bool mapChanged;
+        lock (_sync)
+        {
+            mapChanged = !OverridesEqual(_explicitOverrides, proposed);
+            _explicitOverrides.Clear();
+            foreach ((ActionId actionId, KeyBind[] bindings) in proposed)
+                _explicitOverrides.Add(actionId, bindings);
+
+            changed = BuildActiveMap(_explicitOverrides);
+            mapChanged |= !BindingsEqual(_activeMap, changed);
+            _activeMap = changed;
+        }
+
+        if (mapChanged)
+            ActiveMapChanged?.Invoke(changed);
+    }
+
     public bool TryAddBinding(Context context, Gesture gesture, ActionId actionId, out string? error)
     {
         error = ValidateActionContext(context, actionId);
@@ -63,19 +108,10 @@ public sealed class MapService
             return false;
         }
 
-        Map changed;
-        lock (_sync)
-        {
-            changed = _activeMap.WithBindings(
-                _activeMap.Bindings.Append(new KeyBind(context, gesture, actionId)));
-            if (BindingsEqual(_activeMap, changed))
-                return true;
-
-            _activeMap = changed;
-        }
-
-        ActiveMapChanged?.Invoke(changed);
-        return true;
+        KeyBind[] replacement = ActiveMap.GetBindings(actionId).ToArray();
+        if (!replacement.Any(binding => binding.Context == context && binding.Gesture == gesture))
+            replacement = replacement.Append(new KeyBind(context, gesture, actionId)).ToArray();
+        return ReplaceActionBindings(actionId, replacement);
     }
 
     public bool AddBinding(Context context, Gesture gesture, ActionId actionId) =>
@@ -96,6 +132,10 @@ public sealed class MapService
         return TryAddBinding(context, gesture, actionId, out error);
     }
 
+    /// <summary>
+    /// Replaces one action's explicit profile override. An empty collection is
+    /// retained as an explicit unbind, not treated as a request for defaults.
+    /// </summary>
     public bool ReplaceActionBindings(ActionId actionId, IEnumerable<KeyBind> replacements)
     {
         ArgumentNullException.ThrowIfNull(replacements);
@@ -105,23 +145,29 @@ public sealed class MapService
         KeyBind[] proposed = replacements.ToArray();
         if (proposed.Any(binding => binding is null ||
             binding.ActionId != actionId ||
-            !definition.Contexts.Contains(binding.Context)))
+            !definition.Contexts.Contains(binding.Context) ||
+            !Gesture.TryCreate(binding.Gesture.Key, binding.Gesture.Modifiers, out _)))
         {
             return false;
         }
 
         Map changed;
+        bool mapChanged;
         lock (_sync)
         {
-            changed = _activeMap.WithBindings(
-                _activeMap.Bindings.Where(binding => binding.ActionId != actionId).Concat(proposed));
-            if (BindingsEqual(_activeMap, changed))
-                return true;
+            KeyBind[]? existingOverride = _explicitOverrides.TryGetValue(actionId, out KeyBind[]? current)
+                ? current
+                : null;
+            mapChanged = existingOverride is null || !BindingSetsEqual(existingOverride, proposed);
+            _explicitOverrides[actionId] = proposed;
 
+            changed = BuildActiveMap(_explicitOverrides);
+            mapChanged |= !BindingsEqual(_activeMap, changed);
             _activeMap = changed;
         }
 
-        ActiveMapChanged?.Invoke(changed);
+        if (mapChanged)
+            ActiveMapChanged?.Invoke(changed);
         return true;
     }
 
@@ -129,49 +175,47 @@ public sealed class MapService
     {
         if (!_catalog.TryGet(actionId, out _))
             return false;
+        return ReplaceActionBindings(actionId, Array.Empty<KeyBind>());
+    }
+
+    /// <summary>Removes an action override so its exact factory map is restored.</summary>
+    public bool ResetActionToFactoryDefault(ActionId actionId)
+    {
+        if (!_catalog.TryGet(actionId, out _))
+            return false;
 
         Map changed;
+        bool mapChanged;
         lock (_sync)
         {
-            KeyBind[] remaining = _activeMap.Bindings
-                .Where(binding => binding.ActionId != actionId)
-                .ToArray();
-            if (remaining.Length == _activeMap.Bindings.Count)
-                return true;
-
-            changed = _activeMap.WithBindings(remaining);
+            bool hadOverride = _explicitOverrides.Remove(actionId);
+            changed = BuildActiveMap(_explicitOverrides);
+            mapChanged = !BindingsEqual(_activeMap, changed);
             _activeMap = changed;
+            if (!hadOverride && !mapChanged)
+                return true;
         }
 
-        ActiveMapChanged?.Invoke(changed);
+        if (mapChanged)
+            ActiveMapChanged?.Invoke(changed);
         return true;
     }
 
-    public bool ResetActionToFactoryDefault(ActionId actionId)
-    {
-        if (!_catalog.TryGet(actionId, out ActionDefinition? definition) || definition is null)
-            return false;
-
-        KeyBind[] defaults = definition.FactoryDefaultBindings
-            .Select(binding => new KeyBind(binding.Context, binding.Gesture, definition.Id))
-            .ToArray();
-
-        return ReplaceActionBindings(actionId, defaults);
-    }
-
+    /// <summary>Clears every profile override and restores the factory map.</summary>
     public void ResetEntireMap()
     {
         Map changed;
+        bool mapChanged;
         lock (_sync)
         {
-            if (BindingsEqual(_activeMap, _factoryDefaultMap))
-                return;
-
+            _explicitOverrides.Clear();
             changed = _factoryDefaultMap;
+            mapChanged = !BindingsEqual(_activeMap, changed);
             _activeMap = changed;
         }
 
-        ActiveMapChanged?.Invoke(changed);
+        if (mapChanged)
+            ActiveMapChanged?.Invoke(changed);
     }
 
     public IReadOnlyList<Gesture> GetConfiguredGestures(ActionId actionId) =>
@@ -181,6 +225,14 @@ public sealed class MapService
         ActiveMap.GetEffectiveGestures(actionId, context);
 
     public IReadOnlyList<BindingConflict> DetectConflicts() => ActiveMap.GetConflicts();
+
+    private Map BuildActiveMap(IReadOnlyDictionary<ActionId, KeyBind[]> overrides)
+    {
+        IEnumerable<KeyBind> retained = _factoryDefaultMap.Bindings
+            .Where(binding => !binding.ActionId.HasValue || !overrides.ContainsKey(binding.ActionId.Value));
+        IEnumerable<KeyBind> configured = overrides.Values.SelectMany(bindings => bindings);
+        return new Map(retained.Concat(configured));
+    }
 
     private string? ValidateActionContext(Context context, ActionId actionId)
     {
@@ -194,15 +246,22 @@ public sealed class MapService
         return null;
     }
 
-    private static bool BindingsEqual(Map first, Map second)
+    private static bool BindingSetsEqual(IReadOnlyCollection<KeyBind> first, IReadOnlyCollection<KeyBind> second)
     {
-        if (first.Bindings.Count != second.Bindings.Count)
-            return false;
-
-        var firstKeys = first.Bindings
-            .Select(binding => (binding.Context, binding.Gesture, binding.TargetKey))
-            .ToHashSet();
-        return second.Bindings.All(binding =>
-            firstKeys.Contains((binding.Context, binding.Gesture, binding.TargetKey)));
+        if (first.Count != second.Count) return false;
+        var firstKeys = first.Select(binding => (binding.Context, binding.Gesture, binding.TargetKey)).ToHashSet();
+        return second.All(binding => firstKeys.Contains((binding.Context, binding.Gesture, binding.TargetKey)));
     }
+
+    private static bool OverridesEqual(
+        IReadOnlyDictionary<ActionId, KeyBind[]> first,
+        IReadOnlyDictionary<ActionId, KeyBind[]> second)
+    {
+        if (first.Count != second.Count) return false;
+        return first.All(pair => second.TryGetValue(pair.Key, out KeyBind[]? bindings) &&
+            BindingSetsEqual(pair.Value, bindings));
+    }
+
+    private static bool BindingsEqual(Map first, Map second) =>
+        BindingSetsEqual(first.Bindings, second.Bindings);
 }

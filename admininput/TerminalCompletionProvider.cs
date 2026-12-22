@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using navigationshurely.profiling;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.admininput;
 
@@ -14,7 +15,7 @@ public sealed class TerminalCompletionProvider
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
         "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
-        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias"
+        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias", "key"
     ];
 
     private readonly Librarian _librarian;
@@ -38,8 +39,46 @@ public sealed class TerminalCompletionProvider
         if (previous.Equals("useprofile", StringComparison.OrdinalIgnoreCase))
             return _librarian.CompleteProfiles(partial);
 
-        if (previous.Equals("vim", StringComparison.OrdinalIgnoreCase) ||
-            previous.Equals("import", StringComparison.OrdinalIgnoreCase) ||
+        if (words.Length >= 1 && words[0].Equals("key", StringComparison.OrdinalIgnoreCase))
+        {
+            if (words.Length == 1)
+                return Match(partial, "list", "show", "bind", "set", "unbind", "reset", "conflicts", "reload", "validate");
+
+            string operation = words[1].ToLowerInvariant();
+            if (words.Length == 2)
+            {
+                if (operation == "list")
+                    return Match(partial, "--all").Concat(Match(partial,
+                        Enum.GetNames(typeof(Context)))).ToArray();
+                if (operation is "show" or "bind" or "set" or "unbind")
+                    return CompleteActionIds(partial);
+                if (operation == "reset")
+                    return Match(partial, "--all").Concat(CompleteActionIds(partial)).ToArray();
+                return Array.Empty<string>();
+            }
+
+            if (words.Length == 3 && (operation is "show" or "bind" or "set" or "unbind" or "reset"))
+            {
+                if (operation is "show" or "unbind" or "reset")
+                    return Array.Empty<string>();
+                return Match(partial,
+                    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+                    "Enter", "Escape", "Space", "Tab", "Backspace", "Delete", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+                    "Ctrl+T", "Ctrl+Q", "Ctrl+Backspace", "Shift+OemQuestion", "OemQuestion", "OemSemicolon", "OemQuotes", "OemPeriod");
+            }
+
+            return Array.Empty<string>();
+        }
+
+        if (previous.Equals("vim", StringComparison.OrdinalIgnoreCase))
+        {
+            IEnumerable<string> paths = _librarian.CompletePaths(partial);
+            if (Profile.KeyboardConfigurationFileName.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                paths = paths.Append(Profile.KeyboardConfigurationFileName);
+            return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        if (previous.Equals("import", StringComparison.OrdinalIgnoreCase) ||
             previous.Equals("background-import", StringComparison.OrdinalIgnoreCase))
             return _librarian.CompletePaths(partial);
 
@@ -136,6 +175,12 @@ public sealed class TerminalCompletionProvider
 
         return _librarian.CompletePaths(partial);
     }
+
+    private static string[] CompleteActionIds(string partial) => ActionCatalog.Default.Definitions
+        .Select(definition => definition.Id.Value)
+        .Where(value => value.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+        .OrderBy(value => value, StringComparer.Ordinal)
+        .ToArray();
 
     private string[] CompleteDesignNames(string partial) => _librarian.CurrentProfile.Designs
         .Select(design => design.Name)

@@ -8,6 +8,7 @@ using navigationshurely.admininput;
 using navigationshurely.data;
 using navigationshurely.layout;
 using navigationshurely.profiling;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.terminal;
 
@@ -18,6 +19,7 @@ public sealed class Processor
     private readonly ShiftManager _shiftManager;
     private readonly Tokeniser _tokeniser = new();
     private readonly Func<string> _historyProvider;
+    private readonly KeyboardCommandService? _keyboardCommandService;
     private bool _stopProcessing;
     private string _response = string.Empty;
     private sealed record PendingAliasChange(string Alias, int TargetReference, bool IsRemoval);
@@ -48,10 +50,14 @@ public sealed class Processor
     public bool ScrollWheelNavigationEnabled { get; set; }
     public int ScrollSpeed { get; set; } = 1;
 
-    public Processor(Librarian librarian, Func<string>? historyProvider = null)
+    public Processor(
+        Librarian librarian,
+        Func<string>? historyProvider = null,
+        KeyboardCommandService? keyboardCommandService = null)
     {
         _librarian = librarian ?? throw new ArgumentNullException(nameof(librarian));
         _historyProvider = historyProvider ?? (() => string.Empty);
+        _keyboardCommandService = keyboardCommandService;
         _shiftManager = new ShiftManager(librarian);
     }
 
@@ -137,6 +143,8 @@ public sealed class Processor
                 ClearTerminal?.Invoke(); return string.Empty;
             case "help": case "--help": return Help(args);
             case "man": return Manual(args);
+            case "key": return _keyboardCommandService?.Execute(args)
+                ?? "key: keyboard configuration service is unavailable.";
             case "history": return args.Count == 0 ? _historyProvider() : "Usage: history";
             case "whoami": return args.Count == 0 ? "admin" : "whoami: too many arguments.";
             case "neofetch": return args.Count == 0 ? TerminalMessageCatalog.NeofetchMessage : "Usage: neofetch";
@@ -255,11 +263,18 @@ public sealed class Processor
     {
         if (args.Count != 1)
             return "Usage: vim [filename]";
-        if (!_librarian.TryOpenForEditing(args[0], out string content, out string error))
+
+        // keybindings.conf is profile-owned, not a file in /home itself. Make
+        // the common `vim keybindings.conf` spelling resolve to the active
+        // profile even when the shell's current directory is /home.
+        string path = args[0].Equals(Profile.KeyboardConfigurationFileName, StringComparison.Ordinal)
+            ? "~/" + Profile.KeyboardConfigurationFileName
+            : args[0];
+        if (!_librarian.TryOpenForEditing(path, out string content, out string error))
             return error;
         if (VimRequested is null)
             return "vim: editor interface is unavailable.";
-        VimRequested.Invoke(args[0], content);
+        VimRequested.Invoke(path, content);
         return string.Empty;
     }
 
@@ -1003,6 +1018,7 @@ public sealed class Processor
             "Directories: pwd, cd, ls [-al], tree, find [path] [-name pattern], mkdir [-p], rmdir",
             "Files: touch, cat, echo, rm [-rf], cp [-r], mv, stat, basename, dirname, grep, head, tail, wc",
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
+            "Keyboard: key list [--all|context], show <action-id>, bind|set <action-id> <gesture>, unbind|reset <action-id>, reset --all, conflicts, reload, validate",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
             "Editor: vim <filename> (Normal / Insert / :command modes; /pattern and ?pattern search, n/N repeat)",
             "Animations: animate list | add <target|all> <trigger|all> <effect> [duration-ms] | remove|clear <target> [trigger].",
@@ -1027,6 +1043,7 @@ public sealed class Processor
             "mkprofile" => "mkprofile [name]\nCreates a new profile containing factory-default surface configurations.",
             "useprofile" => "useprofile [name]\nSwitches to a profile and makes it the working directory.",
             "reset" => "reset [profile_name|--all]\nRestores a profile's default configurations, or resets the entire virtual filesystem.",
+            "key" => "key list [--all|context]\nLists configured keyboard actions, optionally including unbound actions or filtering by context.\nkey show <action-id>\nShows an action's name, contexts, configured bindings and factory defaults.\nkey bind <action-id> <gesture>\nAdds a gesture in every context available to the action.\nkey set <action-id> <gesture>\nReplaces the action's configured gestures.\nkey unbind <action-id>\nExplicitly removes all bindings for the action.\nkey reset <action-id> | key reset --all\nRestores one action or the complete factory keyboard map.\nkey conflicts | key reload | key validate\nLists collisions, reloads the active profile's keybindings.conf, or reports malformed directives and unresolved action IDs.\nGestures use physical Avalonia key names, such as Ctrl+T, Shift+OemQuestion, F2 or J. The profile file is editable with `vim keybindings.conf`.",
             "pstn" => "pstn <control> [--x left] [--y top]\nSets one or both absolute coordinates.\nExample: pstn TitleBox --x 100 --y 90",
             "shift" => "shift <control> [--dx deltaX] [--dy deltaY]\nMoves a configured surface relative to its current position.\nExample: shift VerseBox --dx 30 --dy -10",
             "colour" => "colour <control> [--foreground colour] [--background colour] [--border colour] [--accent colour]\nSet one or more colours using #RRGGBB or #AARRGGBB.",

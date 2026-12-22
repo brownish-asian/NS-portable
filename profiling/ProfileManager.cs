@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace navigationshurely.profiling;
 
@@ -18,7 +19,20 @@ public sealed class ProfileManager
         try
         {
             FileSystemSnapshot? snapshot = _store.Load();
-            if (snapshot != null) Librarian.RestoreFileSystem(snapshot);
+            if (snapshot != null)
+            {
+                bool keyboardFilesNeedMigration = ProfilesMissingKeyboardConfiguration(snapshot);
+                Librarian.RestoreFileSystem(snapshot);
+                if (keyboardFilesNeedMigration)
+                {
+                    try { _store.Save(Librarian.ExportFileSystem()); }
+                    catch
+                    {
+                        // The migrated TextFile remains in the live profile and
+                        // will be included in the next ordinary profile save.
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -31,4 +45,15 @@ public sealed class ProfileManager
 
     public void Save() => _store.Save(Librarian.ExportFileSystem());
     public string Select(string name) => Librarian.SelectProfile(name);
+
+    private static bool ProfilesMissingKeyboardConfiguration(FileSystemSnapshot snapshot)
+    {
+        FileSystemEntrySnapshot[] profiles = (snapshot.Entries ?? new())
+            .Where(entry => string.Equals(entry.Kind, "profile", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        return profiles.Length == 0 || profiles.Any(profile =>
+            !(profile.Children ?? new()).Any(child =>
+                string.Equals(child.Kind, "text", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(child.Name, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal)));
+    }
 }
