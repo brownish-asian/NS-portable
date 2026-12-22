@@ -13,6 +13,21 @@ public sealed class ActionCatalog
 {
     private readonly Dictionary<ActionId, ActionDefinition> _definitions;
 
+    private static readonly KeyValuePair<char, int>[] RegularQuantifierKeys =
+    [
+        new('z', 0), new('u', 1), new('d', 2), new('t', 3), new('a', 4),
+        new('i', 5), new('s', 6), new('e', 7), new('o', 8), new('n', 9)
+    ];
+
+    private static readonly (char Key, int Quantity, string Gesture)[] FastQuantifierKeys =
+    [
+        ('h', 10, "H"), ('l', 11, "L"), ('w', 12, "W"), ('y', 13, "Y"),
+        ('p', 14, "P"), ('m', 15, "M"), ('q', 20, "Q"), ('x', 100, "X"),
+        ('U', 111, "Shift+U"), ('D', 22, "Shift+D"), ('T', 33, "Shift+T"),
+        ('A', 44, "Shift+A"), ('I', 55, "Shift+I"), ('S', 66, "Shift+S"),
+        ('E', 77, "Shift+E"), ('O', 88, "Shift+O"), ('N', 99, "Shift+N")
+    ];
+
     public static ActionCatalog Default { get; } = CreateDefault();
 
     public IReadOnlyCollection<ActionDefinition> Definitions => _definitions.Values;
@@ -55,6 +70,52 @@ public sealed class ActionCatalog
             .Where(definition => definition.Contexts.Contains(context))
             .OrderBy(definition => definition.Id.Value, StringComparer.Ordinal)
             .ToArray();
+
+    /// <summary>
+    /// Returns the legacy quantifier choices for the navigation suggestion
+    /// list. Their aliases and values live here alongside the semantic action
+    /// definitions, rather than in Linguist's character parser.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<char, int>> GetMovementQuantifierOptions(bool includeFast)
+    {
+        IEnumerable<KeyValuePair<char, int>> options = includeFast
+            ? RegularQuantifierKeys.Where(pair => pair.Value > 0)
+                .Concat(FastQuantifierKeys.Select(pair =>
+                    new KeyValuePair<char, int>(pair.Key, pair.Quantity)))
+            : RegularQuantifierKeys;
+
+        return options.OrderBy(pair => pair.Value).ToArray();
+    }
+
+    public bool TryGetRegularQuantifierValue(char alias, out int value)
+    {
+        foreach (KeyValuePair<char, int> pair in RegularQuantifierKeys)
+        {
+            if (pair.Key == alias)
+            {
+                value = pair.Value;
+                return true;
+            }
+        }
+
+        value = 0;
+        return false;
+    }
+
+    public bool TryGetFastQuantifierValue(char alias, out int value)
+    {
+        foreach (var fastQuantifier in FastQuantifierKeys)
+        {
+            if (fastQuantifier.Key == alias)
+            {
+                value = fastQuantifier.Quantity;
+                return true;
+            }
+        }
+
+        value = 0;
+        return false;
+    }
 
     public static ActionCatalog CreateDefault()
     {
@@ -142,7 +203,7 @@ public sealed class ActionCatalog
         // Application-level shortcuts. MainApplication is resolved before a
         // local main-window context; HelpWindow and FreeMove use their own routes.
         Add(ActionIds.ToggleHints, "Toggle navigation hints", ActionCategory.Application, true,
-            mainContexts, "Shift+OemQuestion");
+            [Context.MainApplication], "Shift+OemQuestion");
         Add(ActionIds.OpenTerminal, "Open the admin terminal", ActionCategory.Application, true,
             [Context.MainApplication], "Ctrl+T");
         Add(ActionIds.Quit, "Quit the application", ActionCategory.Application, true,
@@ -169,6 +230,8 @@ public sealed class ActionCatalog
             [Context.MainBookStart, .. movementStartContexts, .. movementQuantifierContexts], "K");
         Add(ActionIds.RepeatPreviousMovement, "Repeat the previous movement quantity", ActionCategory.Movement, false,
             movementStartContexts, "OemPeriod");
+        Add(ActionIds.MoveAbsolute, "Complete movement at the current quantity", ActionCategory.Movement, false,
+            [Context.MainChapterQuantifier, Context.MainVerseQuantifier], "Space");
         Add(ActionIds.MoveAbsoluteTop, "Move to the first search result", ActionCategory.Movement, false,
             [Context.SearchChoicePrefixPending], "G");
         Add(ActionIds.MoveAbsoluteBottom, "Move to the last search result", ActionCategory.Movement, false,
@@ -177,7 +240,6 @@ public sealed class ActionCatalog
         // Standard quantity aliases and their number-row equivalents. The
         // Search Choice start context reserves i for absolute-path filtering,
         // so only the physical 5 key is bound there for the value five.
-        string[] quantityAliases = ["Z", "U", "D", "T", "A", "I", "S", "E", "O", "N"];
         Context[] quantityContexts =
         [
             Context.MainChapterStart,
@@ -191,8 +253,8 @@ public sealed class ActionCatalog
 
         for (int value = 0; value <= 9; value++)
         {
-            string alias = quantityAliases[value];
-            string id = $"navigation.quantifier.{value}";
+            char alias = RegularQuantifierKeys[value].Key;
+            string id = ActionIds.Quantifier(value).Value;
             string name = $"Enter movement quantity digit {value}";
             var defaults = new List<DefaultKeyBinding>();
             foreach (Context context in quantityContexts)
@@ -200,7 +262,7 @@ public sealed class ActionCatalog
                 bool aliasAllowed = !(value == 5 &&
                     (context is Context.SearchChoiceStart or Context.SearchChoiceQuantifier));
                 if (aliasAllowed)
-                    defaults.Add(new DefaultKeyBinding(context, G(alias)));
+                    defaults.Add(new DefaultKeyBinding(context, G(alias.ToString().ToUpperInvariant())));
 
                 defaults.Add(new DefaultKeyBinding(context, G(value.ToString())));
             }
@@ -210,19 +272,9 @@ public sealed class ActionCatalog
 
         // Fast quantifiers are only recognised at the beginning of Chapter,
         // Verse and normal Search Choice movement commands.
-        (string Key, string Id, int Quantity)[] fastQuantifiers =
-        [
-            ("H", "ten", 10), ("L", "eleven", 11), ("W", "twelve", 12),
-            ("Y", "thirteen", 13), ("P", "fourteen", 14), ("M", "fifteen", 15),
-            ("Q", "twenty", 20), ("X", "one-hundred", 100), ("Shift+U", "one-hundred-eleven", 111),
-            ("Shift+D", "twenty-two", 22), ("Shift+T", "thirty-three", 33),
-            ("Shift+A", "forty-four", 44), ("Shift+I", "fifty-five", 55),
-            ("Shift+S", "sixty-six", 66), ("Shift+E", "seventy-seven", 77),
-            ("Shift+O", "eighty-eight", 88), ("Shift+N", "ninety-nine", 99)
-        ];
-        foreach ((string key, string id, int quantity) in fastQuantifiers)
+        foreach ((char _, int quantity, string key) in FastQuantifierKeys)
         {
-            Add($"navigation.quantifier.fast.{id}", $"Fast movement quantity {quantity}",
+            Add(ActionIds.FastQuantifier(quantity).Value, $"Fast movement quantity {quantity}",
                 ActionCategory.Quantifier, false, movementStartContexts, key);
         }
 

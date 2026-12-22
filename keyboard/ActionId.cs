@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace navigationshurely.keyboard;
 
@@ -34,6 +35,7 @@ public static class ActionIds
 
     public const string MoveDown = "navigation.move.down";
     public const string MoveUp = "navigation.move.up";
+    public const string MoveAbsolute = "navigation.move.absolute";
     public const string MoveAbsoluteTop = "navigation.move.absolute.top";
     public const string MoveAbsoluteBottom = "navigation.move.absolute.bottom";
     public const string RepeatPreviousMovement = "navigation.move.repeat-previous";
@@ -108,4 +110,42 @@ public static class ActionIds
     public const string HelpPageDownFull = "help.page.down-full";
     public const string HelpPageUpFull = "help.page.up-full";
     public const string HelpClose = "help.close";
+
+    public static ActionId Quantifier(int value) =>
+        new($"navigation.quantifier.{value.ToString(CultureInfo.InvariantCulture)}");
+
+    public static ActionId FastQuantifier(int value) =>
+        new($"navigation.quantifier.fast.{value.ToString(CultureInfo.InvariantCulture)}");
+
+    public static bool TryGetQuantifierValue(
+        ActionId actionId,
+        out int value,
+        out bool fast)
+    {
+        const string fastPrefix = "navigation.quantifier.fast.";
+        const string regularPrefix = "navigation.quantifier.";
+
+        string? id = actionId.Value;
+        if (string.IsNullOrEmpty(id))
+        {
+            value = 0;
+            fast = false;
+            return false;
+        }
+
+        fast = id.StartsWith(fastPrefix, StringComparison.Ordinal);
+
+        string prefix = fast ? fastPrefix : regularPrefix;
+        if (id.StartsWith(prefix, StringComparison.Ordinal) &&
+            int.TryParse(id.AsSpan(prefix.Length), NumberStyles.None,
+                CultureInfo.InvariantCulture, out value) &&
+            value >= 0)
+        {
+            return true;
+        }
+
+        value = 0;
+        fast = false;
+        return false;
+    }
 }

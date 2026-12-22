@@ -18,6 +18,7 @@ using navigationshurely.persistence;
 using navigationshurely.profiling;
 using navigationshurely.terminal;
 using navigationshurely.security;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.ViewModels;
 
@@ -82,6 +83,8 @@ public partial class MainViewModel : ViewModelBase
     private readonly Linguist _linguist;
     private readonly Manager _manager;
     private readonly ProfileManager _profileManager;
+    private readonly MapService _keyboardMapService;
+    private readonly Resolver _keyboardResolver;
 
     [ObservableProperty]
     private string _titleText = "";
@@ -369,7 +372,9 @@ public partial class MainViewModel : ViewModelBase
         _optionsVisible = savedSettings.LastOptionsHint;
 
         _aliasCatalogue = new AliasCatalogue(savedSettings.AliasOverrides);
-        _linguist = new Linguist(_aliasCatalogue);
+        _keyboardMapService = new MapService();
+        _keyboardResolver = new Resolver();
+        _linguist = new Linguist(_aliasCatalogue, _keyboardMapService.Catalog);
         _inputHandler = new InputHandler(_linguist);
         _database = BibleDatabase.Master(savedSettings.LastTranslationNumber);
 
@@ -460,6 +465,7 @@ public partial class MainViewModel : ViewModelBase
     public bool InstantSearchEnabled => _instantSearchEnabled;
     public bool ScrollWheelNavigationEnabled => _scrollWheelNavigationEnabled;
     public int ScrollSpeed => _scrollSpeed;
+    public MapService KeyboardMapService => _keyboardMapService;
 
     /// <summary>
     /// Applies one mouse-wheel gesture to the currently selected Bible
@@ -659,30 +665,70 @@ public partial class MainViewModel : ViewModelBase
 
     public void HandleKeyPress(KeyEventArgs e)
     {
-        // Ctrl+T is the cross-platform admin-terminal shortcut. It is reserved
-        // only after this OS account has completed the first-time Bible unlock.
-        // On macOS this intentionally remains Control, not Command, as requested.
-        if (e.Key == Key.T && e.KeyModifiers == KeyModifiers.Control)
-        {
-            if (_adminSecurityService.IsAdminVerifiedForCurrentUser)
-                AdminTerminalOpenRequested?.Invoke();
+        bool inSearchMode = _linguist.getState() is State.Query or State.Filter or State.Choice;
 
-            // Reserve this chord so an unverified Ctrl+T is ignored rather than
-            // being passed to the Bible command parser as an unknown Ctrl token.
+        // Search's local parser bindings remain character-driven until Stage 3.
+        // Only application-level shortcuts are resolved while Search owns input.
+        KeyboardContext context = inSearchMode
+            ? new KeyboardContext(Context.MainApplication, includeMainApplicationBindings: false)
+            : new KeyboardContext(_linguist.GetKeyboardContext());
+
+        ResolutionResult resolution = _keyboardResolver.Resolve(
+            e,
+            context,
+            _keyboardMapService.ActiveMap);
+
+        if (resolution.Kind == ResolutionKind.Consumed)
+            return;
+
+        if (resolution.HasAction && resolution.ActionId is ActionId actionId)
+        {
+            if (actionId.Value == ActionIds.OpenTerminal)
+            {
+                // The gesture remains reserved even when the current account
+                // has not completed admin verification.
+                if (_adminSecurityService.IsAdminVerifiedForCurrentUser)
+                    AdminTerminalOpenRequested?.Invoke();
+                return;
+            }
+
+            if (actionId.Value == ActionIds.ToggleHints)
+            {
+                if (inSearchMode)
+                {
+                    // The original hint shortcut is intentionally not active
+                    // in Search; its produced character belongs to Search input.
+                    char searchInput = _inputHandler.ProcessKey(e);
+                    if (searchInput != '\0')
+                        HandleInputCharacter(searchInput);
+                }
+                else
+                {
+                    ToggleNavigationHints();
+                }
+                return;
+            }
+
+            char actionDisplayToken = _inputHandler.ProcessKey(e);
+            bool isKnownDisplayControl = actionDisplayToken is
+                InputKeyTokens.CtrlF or InputKeyTokens.CtrlB or InputKeyTokens.CtrlD or
+                InputKeyTokens.CtrlU or InputKeyTokens.CtrlQ or InputKeyTokens.CtrlBackspace;
+            bool needsGestureFallback = actionDisplayToken == '\0' ||
+                (actionDisplayToken >= '\uE000' && actionDisplayToken <= '\uE2FF' &&
+                 !isKnownDisplayControl);
+            string? actionDisplayFallback = null;
+            if (needsGestureFallback && resolution.Gesture is Gesture gesture)
+            {
+                actionDisplayToken = '\0';
+                actionDisplayFallback = $"[{GestureParser.Format(gesture)}]";
+            }
+
+            HandleInputAction(actionId, actionDisplayToken, actionDisplayFallback);
             return;
         }
 
-        // Translate first so '?' remains keyboard-layout independent. It is
-        // a hint toggle only during ordinary navigation; search states must
-        // receive it as user input (notably in the Query state).
+        // Anything that did not resolve to an action remains ordinary text.
         char input = _inputHandler.ProcessKey(e);
-
-        if (input == '?' &&
-            _linguist.getState() is not (State.Query or State.Filter or State.Choice))
-        {
-            ToggleNavigationHints();
-            return;
-        }
 
         // InputHandler uses NUL for keys that have no command representation.
         // Never feed that sentinel into Query/Choice mode as searchable text.
@@ -741,6 +787,21 @@ public partial class MainViewModel : ViewModelBase
         // an unsuccessful first attempt continues through normal Bible search.
         _adminUnlockAcceptedForCurrentCommand = false;
         EntireCommandStatus status = _linguist.Feed(input);
+        CompleteLinguistInput(status);
+    }
+
+    private void HandleInputAction(
+        ActionId actionId,
+        char displayToken = '\0',
+        string? displayFallback = null)
+    {
+        _adminUnlockAcceptedForCurrentCommand = false;
+        EntireCommandStatus status = _linguist.FeedAction(actionId, displayToken, displayFallback);
+        CompleteLinguistInput(status);
+    }
+
+    private void CompleteLinguistInput(EntireCommandStatus status)
+    {
         bool adminUnlockAccepted = _adminUnlockAcceptedForCurrentCommand;
         _adminUnlockAcceptedForCurrentCommand = false;
 
@@ -1463,9 +1524,22 @@ public partial class MainViewModel : ViewModelBase
                 break;
 
             case QuantifierEntry clickedQuantifier:
-                EntireCommandStatus status = _linguist.Feed(clickedQuantifier.Char);
+                EntireCommandStatus quantifierStatus;
+                if (_linguist.getState() == State.Choice)
+                {
+                    // Search Choice keeps its existing character-driven parser
+                    // until Stage 3.
+                    quantifierStatus = _linguist.Feed(clickedQuantifier.Char);
+                }
+                else
+                {
+                    ActionId quantifierAction = clickedQuantifier.IsFastQuantifier
+                        ? ActionIds.FastQuantifier(clickedQuantifier.Quantity)
+                        : ActionIds.Quantifier(clickedQuantifier.Quantity);
+                    quantifierStatus = _linguist.FeedAction(quantifierAction, clickedQuantifier.Char);
+                }
 
-                if (status == EntireCommandStatus.Valid)
+                if (quantifierStatus == EntireCommandStatus.Valid)
                 {
                     Command? command = _linguist.TakeCommand();
                     if (command is not null)
@@ -1502,7 +1576,25 @@ public partial class MainViewModel : ViewModelBase
         switch (item)
         {
             case MovementEnderEntry movementEnder:
-                HandleInputCharacter(movementEnder.Character);
+                if (_linguist.getState() == State.Choice)
+                {
+                    // Search Choice remains on the legacy character route.
+                    HandleInputCharacter(movementEnder.Character);
+                    break;
+                }
+
+                ActionId movementAction = movementEnder.Character switch
+                {
+                    ' ' => new ActionId(ActionIds.MoveAbsolute),
+                    'j' => new ActionId(ActionIds.MoveDown),
+                    'k' => new ActionId(ActionIds.MoveUp),
+                    _ => default
+                };
+
+                if (!string.IsNullOrWhiteSpace(movementAction.Value))
+                    HandleInputAction(movementAction, movementEnder.Character);
+                else
+                    HandleInputCharacter(movementEnder.Character);
                 break;
 
             case string filterLabel:

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Collections.Generic;
 using navigationshurely.normalmodels;
 using navigationshurely.data;
+using navigationshurely.keyboard;
 
 namespace navigationshurely.normalinput
 {
@@ -35,6 +36,7 @@ namespace navigationshurely.normalinput
     // session has actually produced at least one result.
     private bool searchResultsAvailable;
     private readonly AliasCatalogue _aliasCatalog;
+    private readonly ActionCatalog _actionCatalog;
 
     public event Action? AdminSession;
     public event Action? QuitRequested;
@@ -43,57 +45,18 @@ namespace navigationshurely.normalinput
     public event Action<bool>? PressEnterVisibilityChanged;
 
 
-    public Linguist(AliasCatalogue _aliasCatalog)
+    public Linguist(AliasCatalogue _aliasCatalog, ActionCatalog? actionCatalog = null)
     {
       state = State.B;
       parseState = ParseState.Start;
       command = null;
       this._aliasCatalog = _aliasCatalog;
+      _actionCatalog = actionCatalog ?? ActionCatalog.Default;
       isAllowed = false;
       validity = EntireCommandStatus.Incomplete;
       wholeQueryWithCommas = ",,,,,lt,os,mf";
       lastSubmittedSearch = wholeQueryWithCommas;
     }
-
-    private static readonly Dictionary<char, int> Quantifiers = new()
-    {
-      ['z'] = 0,
-      ['u'] = 1,
-      ['d'] = 2,
-      ['t'] = 3,
-      ['a'] = 4,
-      ['i'] = 5,
-      ['s'] = 6,
-      ['e'] = 7,
-      ['o'] = 8,
-      ['n'] = 9
-    };
-
-    public Dictionary<char, int> LinguistQuantifiers => Quantifiers;
-
-    private static readonly Dictionary<char, int> FastQuantifiers = new()
-    {
-      ['h'] = 10,
-      ['l'] = 11,
-      ['w'] = 12,
-      ['y'] = 13,
-      ['p'] = 14,
-      ['m'] = 15,
-      ['q'] = 20,
-      ['x'] = 100,
-      ['U'] = 111,
-      ['D'] = 22,
-      ['T'] = 33,
-      ['A'] = 44,
-      ['I'] = 55,
-      ['S'] = 66,
-      ['E'] = 77,
-      ['O'] = 88,
-      ['N'] = 99,
-
-    };
-
-    public Dictionary<char, int> LinguistFastQuantifiers => FastQuantifiers;
 
     private static readonly Dictionary<string, int> BCommands = new()
     {
@@ -248,25 +211,7 @@ namespace navigationshurely.normalinput
 
 public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 {
-    IEnumerable<KeyValuePair<char, int>> options;
-
-    // Fast quantifiers are available only when beginning
-    // a new quantity.
-    if (parseState == ParseState.Start)
-    {
-        options = Quantifiers
-            .Where(pair => pair.Value > 0);
-
-        options = options.Concat(FastQuantifiers);
-    }
-    else
-    {
-        options = Quantifiers.ToList();
-    }
-
-    return options
-        .OrderBy(pair => pair.Value)
-        .ToList();
+    return _actionCatalog.GetMovementQuantifierOptions(parseState == ParseState.Start).ToList();
 }
 
     private enum ParseState
@@ -328,19 +273,15 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     {
       AddCharToCommandInfo(k);
 
-      // Quit is global: it works regardless of the active navigation/search mode.
-      if (k == InputKeyTokens.CtrlQ)
-      {
-        validity = EntireCommandStatus.Valid;
-        QuitRequested?.Invoke();
-        return validity;
-      }
-
+      // Search retains its existing character-oriented parser. Main-window
+      // navigation commands are resolved separately through FeedAction.
       if (state == State.Query || state == State.Filter || state == State.Choice)
       {
         return Search(k);
       }
-      //termination keys
+
+      // The character after the apostrophe is a user-defined mark identifier,
+      // not another keyboard shortcut. It deliberately remains ordinary text.
       if (parseState == ParseState.TeleportingToMark)
       {
         command = new Command { Mode = State.S, Quantity = -1 * (int)k, Direction = Direct.Absolute };
@@ -348,79 +289,14 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         validity = EntireCommandStatus.Valid;
         return validity;
       }
-      else if (k == ' ')
-      {
-        if (state == State.C || state == State.V)
-        {
-          return CompleteMovement(Direct.Absolute);
-        }
 
-        ResetCommand();
-        validity = EntireCommandStatus.Invalid;
-        return validity;
-      }
-      else if (k == '\'')
-      {
-        ShowMarks?.Invoke(true);
-        parseState = ParseState.TeleportingToMark;
-        validity = EntireCommandStatus.Incomplete;
-        return validity;
-      }
-      // BOOK mode starts the application. Handle mode switches before
-      // appending the key to the book-alias buffer; otherwise the `;` that
-      // enters SEMICOLON mode leaks into the next alias/command (for example
-      // `;npan` becomes `;;npan` internally).
+      // Space is an action-driven movement terminator in Chapter/Verse mode.
+      // If no such binding resolved, retain the old invalid-input result.
+      if (k == ' ')
+        return NotValid();
+
       if (state == State.B)
       {
-        // Allow Backspace to edit an unfinished book alias.
-        if (parseState == ParseState.ReadingBookAlias)
-        {
-          if (k == '\b')
-            return BackspaceBookAlias(false);
-
-          if (k == InputKeyTokens.CtrlBackspace)
-            return BackspaceBookAlias(true);
-        }
-
-        if (parseState == ParseState.Start)
-        {
-          if (k == 'j' || k == 'k')
-          {
-            commandBuffer = string.Empty;
-            return FeedMovement(k);
-          }
-
-          switch (k)
-          {
-            case 'c':
-              commandBuffer = string.Empty;
-              state = State.C;
-              justANormalStateChange = true;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case 'v':
-              commandBuffer = string.Empty;
-              state = State.V;
-              justANormalStateChange = true;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case ';':
-              commandBuffer = string.Empty;
-              state = State.S;
-              justANormalStateChange = true;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case '/':
-              commandBuffer = string.Empty;
-              BeginSearchMode();
-              validity = EntireCommandStatus.Valid;
-              return validity;
-          }
-        }
-
         commandBuffer += k;
 
         if (BCommands.TryGetValue(commandBuffer, out int position))
@@ -442,61 +318,8 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         return NotValid();
       }
 
-      //mode switching
-      if (parseState == ParseState.Start)
-      {
-        switch (k)
-        {
-          case 'b':
-            commandBuffer = string.Empty;
-            state = State.B;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          case 'c':
-            commandBuffer = string.Empty;
-            state = State.C;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          case 'v':
-            commandBuffer = string.Empty;
-            state = State.V;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          case ';':
-            commandBuffer = string.Empty;
-            state = State.S;
-            justANormalStateChange = true;
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          case '/':
-            commandBuffer = string.Empty;
-            BeginSearchMode();
-            validity = EntireCommandStatus.Valid;
-            return validity;
-          default:
-            break;
-        }
-      }
-
-      // SEMICOLON mode contains both single-key commands and four-letter
-      // verse aliases. The lowercase `y` prefix is deliberately reserved for
-      // the three two-key clipboard commands requested in this port. If the
-      // second character is not y/s/v, parsing falls back to the normal alias
-      // path, so the other y-prefixed aliases remain available.
       if (state == State.S)
       {
-        if (parseState == ParseState.ReadingSemicolonAlias)
-        {
-          if (k == '\b')
-            return BackspaceSemicolonAlias(false);
-
-          if (k == InputKeyTokens.CtrlBackspace)
-            return BackspaceSemicolonAlias(true);
-        }
-
         if (parseState == ParseState.SettingMark)
         {
           commandBuffer += k;
@@ -507,23 +330,8 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
         if (parseState == ParseState.CopyingSomething)
         {
-          if (k == '\b')
-            return BackspaceSemicolonAlias(false);
-
-          if (k == InputKeyTokens.CtrlBackspace)
-            return BackspaceSemicolonAlias(true);
-
-          switch (k)
-          {
-            case 'y':
-              return CopyAll();
-            case 'f':
-              return CopyTheTitle();
-            case 'v':
-              return CopyTheVerse();
-          }
-
-          // Not a copy selector: continue this as a normal y-prefixed alias.
+          // The clipboard selectors are semantic actions. Any other typed
+          // character continues the reserved y-prefix as a normal verse alias.
           commandBuffer += k;
           if (_aliasCatalog.TryResolve(commandBuffer, out int yAliasPosition))
           {
@@ -549,24 +357,14 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return NotValid();
         }
 
-        // Reserve ;y as the first half of the lowercase clipboard commands.
-        // Alias suggestions are still surfaced for this one-character prefix.
-        if (parseState == ParseState.Start && k == 'y')
-        {
-          commandBuffer = "y";
-          parseState = ParseState.CopyingSomething;
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
-
         commandBuffer += k;
 
-        if (_aliasCatalog.TryResolve(commandBuffer, out int position))
+        if (_aliasCatalog.TryResolve(commandBuffer, out int aliasPosition))
         {
           command = new Command
           {
             Mode = State.S,
-            Quantity = position,
+            Quantity = aliasPosition,
             Direction = Direct.Absolute
           };
 
@@ -583,46 +381,225 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return validity;
         }
 
-        if (parseState == ParseState.Start)
-        {
-          switch (k)
-          {
-            case 'r':
-              return HistoryCommands(k);
-            case 'z':
-              return HistoryCommands(k);
-            case 'q':
-              parseState = ParseState.SettingMark;
-              validity = EntireCommandStatus.Incomplete;
-              return validity;
-            case 'x':
-              return TranslationChange();
-            case 'e':
-              return ToggleUI();
-            case 'f':
-              return HelpWasRequested();
-            case '\t':
-              return BackgroundChange(Direct.Up);
-            case InputKeyTokens.ShiftTab:
-              return BackgroundChange(Direct.Down);
-            case '0':
-              return InterfaceChange();
-            default:
-              break;
-          }
-        }
-
         return NotValid();
       }
 
-      //chapter and verse mode
       if (state == State.C || state == State.V)
-      {
         return FeedMovement(k);
+
+      return NotValid();
+    }
+
+    /// <summary>
+    /// Applies a semantic keyboard action after the physical gesture has been
+    /// resolved in the current parser context. Text entered by the user must
+    /// continue to use Feed(char).
+    /// </summary>
+    public EntireCommandStatus FeedAction(
+        ActionId actionId,
+        char displayToken = '\0',
+        string? displayFallback = null)
+    {
+      if (displayToken != '\0')
+        AddCharToCommandInfo(displayToken);
+      else if (!string.IsNullOrEmpty(displayFallback))
+        commandString += displayFallback;
+
+      if (actionId.Value == ActionIds.Quit)
+      {
+        validity = EntireCommandStatus.Valid;
+        QuitRequested?.Invoke();
+        return validity;
       }
 
-      //unexpected error has occurred (eg. a user pressed a random key)
-      return NotValid();
+      if (ActionIds.TryGetQuantifierValue(actionId, out int quantity, out bool fast))
+        return FeedQuantifierAction(quantity, fast);
+
+      switch (actionId.Value)
+      {
+        case ActionIds.ModeBook:
+          return (state is State.C or State.V or State.S) && parseState == ParseState.Start
+            ? SwitchNavigationMode(State.B)
+            : NotValid();
+        case ActionIds.ModeChapter:
+          return SwitchNavigationMode(State.C);
+        case ActionIds.ModeVerse:
+          return SwitchNavigationMode(State.V);
+        case ActionIds.ModeSemicolon:
+          return SwitchNavigationMode(State.S);
+        case ActionIds.ModeSearch:
+          if (!IsNormalParserAtStart())
+            return NotValid();
+          commandBuffer = string.Empty;
+          BeginSearchMode();
+          validity = EntireCommandStatus.Valid;
+          return validity;
+
+        case ActionIds.MoveDown:
+          return CompleteDirectionalAction(Direct.Down);
+        case ActionIds.MoveUp:
+          return CompleteDirectionalAction(Direct.Up);
+        case ActionIds.MoveAbsolute:
+          if ((state == State.C || state == State.V) && parseState == ParseState.ReadingQuantifier)
+            return CompleteMovement(Direct.Absolute);
+          return NotValid();
+        case ActionIds.RepeatPreviousMovement:
+          if ((state == State.C || state == State.V) && parseState == ParseState.Start)
+          {
+            quantifier = previousQuantifier;
+            return CompleteMovement(Direct.Absolute);
+          }
+          return NotValid();
+
+        case ActionIds.MarkTeleportPrefix:
+          if (state == State.Query || state == State.Filter || state == State.Choice ||
+              parseState == ParseState.TeleportingToMark)
+            return NotValid();
+          ShowMarks?.Invoke(true);
+          parseState = ParseState.TeleportingToMark;
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+
+        case ActionIds.MarkSetPrefix:
+          if (state != State.S || parseState != ParseState.Start)
+            return NotValid();
+          parseState = ParseState.SettingMark;
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+
+        case ActionIds.HistoryPrevious:
+          if (state == State.S && parseState == ParseState.Start)
+            return HistoryCommands(Direct.Up);
+          return NotValid();
+        case ActionIds.HistoryNext:
+          if (state == State.S && parseState == ParseState.Start)
+            return HistoryCommands(Direct.Down);
+          return NotValid();
+        case ActionIds.TranslationToggle:
+          return state == State.S && parseState == ParseState.Start
+            ? TranslationChange()
+            : NotValid();
+        case ActionIds.UiToggle:
+          return state == State.S && parseState == ParseState.Start
+            ? ToggleUI()
+            : NotValid();
+        case ActionIds.HelpOpen:
+          return state == State.S && parseState == ParseState.Start
+            ? HelpWasRequested()
+            : NotValid();
+        case ActionIds.BackgroundNext:
+          return state == State.S && parseState == ParseState.Start
+            ? BackgroundChange(Direct.Up)
+            : NotValid();
+        case ActionIds.BackgroundPrevious:
+          return state == State.S && parseState == ParseState.Start
+            ? BackgroundChange(Direct.Down)
+            : NotValid();
+        case ActionIds.InterfaceToggle:
+          return state == State.S && parseState == ParseState.Start
+            ? InterfaceChange()
+            : NotValid();
+
+        case ActionIds.ClipboardPrefix:
+          if (state != State.S || parseState != ParseState.Start)
+            return NotValid();
+          commandBuffer = "y";
+          parseState = ParseState.CopyingSomething;
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+        case ActionIds.ClipboardCopyAll:
+          return state == State.S && parseState == ParseState.CopyingSomething
+            ? CopyAll()
+            : NotValid();
+        case ActionIds.ClipboardCopyTitle:
+          return state == State.S && parseState == ParseState.CopyingSomething
+            ? CopyTheTitle()
+            : NotValid();
+        case ActionIds.ClipboardCopyVerse:
+          return state == State.S && parseState == ParseState.CopyingSomething
+            ? CopyTheVerse()
+            : NotValid();
+
+        case ActionIds.InputBackspace:
+          if (state == State.B && parseState == ParseState.ReadingBookAlias)
+            return BackspaceBookAlias(false);
+          if (state == State.S &&
+              parseState is ParseState.ReadingSemicolonAlias or ParseState.CopyingSomething)
+            return BackspaceSemicolonAlias(false);
+          return NotValid();
+        case ActionIds.InputDeletePreviousWord:
+          if (state == State.B && parseState == ParseState.ReadingBookAlias)
+            return BackspaceBookAlias(true);
+          if (state == State.S &&
+              parseState is ParseState.ReadingSemicolonAlias or ParseState.CopyingSomething)
+            return BackspaceSemicolonAlias(true);
+          return NotValid();
+
+        default:
+          return NotValid();
+      }
+    }
+
+    private bool IsNormalParserAtStart() =>
+      (state is State.B or State.C or State.V or State.S) && parseState == ParseState.Start;
+
+    private EntireCommandStatus SwitchNavigationMode(State target)
+    {
+      if (!IsNormalParserAtStart())
+        return NotValid();
+
+      commandBuffer = string.Empty;
+      state = target;
+      justANormalStateChange = true;
+      validity = EntireCommandStatus.Valid;
+      return validity;
+    }
+
+    private EntireCommandStatus CompleteDirectionalAction(Direct direction)
+    {
+      bool bookMovement = state == State.B && parseState == ParseState.Start;
+      bool chapterOrVerseMovement =
+        (state == State.C || state == State.V) &&
+        parseState is ParseState.Start or ParseState.ReadingQuantifier;
+
+      if (!bookMovement && !chapterOrVerseMovement)
+        return NotValid();
+
+      if (bookMovement)
+        commandBuffer = string.Empty;
+
+      if (quantifier == 0)
+        quantifier = 1;
+
+      return CompleteMovement(direction);
+    }
+
+    private EntireCommandStatus FeedQuantifierAction(int digitOrQuantity, bool fast)
+    {
+      if (state != State.C && state != State.V)
+        return NotValid();
+
+      if (fast)
+      {
+        if (parseState != ParseState.Start)
+          return NotValid();
+
+        quantifier = digitOrQuantity;
+        previousQuantifier = digitOrQuantity;
+        return CompleteMovement(Direct.Absolute);
+      }
+
+      if (parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+        return NotValid();
+
+      quantifier = (quantifier * 10) + digitOrQuantity;
+      if (quantifier > 1000)
+        return NotValid();
+
+      previousQuantifier = quantifier;
+      parseState = ParseState.ReadingQuantifier;
+      validity = EntireCommandStatus.Incomplete;
+      return validity;
     }
 
     public void ResetCommand()
@@ -669,6 +646,64 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     public State getState()
     {
       return state;
+    }
+
+    /// <summary>
+    /// Exposes the effective parser context needed for physical-key
+    /// resolution without exposing the private ParseState implementation.
+    /// </summary>
+    public Context GetKeyboardContext()
+    {
+      if (parseState == ParseState.TeleportingToMark)
+        return Context.MainMarkTeleportPending;
+
+      return state switch
+      {
+        State.B => parseState == ParseState.Start
+          ? Context.MainBookStart
+          : Context.MainBookAlias,
+
+        State.C => parseState == ParseState.ReadingQuantifier
+          ? Context.MainChapterQuantifier
+          : Context.MainChapterStart,
+
+        State.V => parseState == ParseState.ReadingQuantifier
+          ? Context.MainVerseQuantifier
+          : Context.MainVerseStart,
+
+        State.S => parseState switch
+        {
+          ParseState.Start => Context.MainSemicolonStart,
+          ParseState.ReadingSemicolonAlias => Context.MainSemicolonAlias,
+          ParseState.CopyingSomething => Context.MainSemicolonCopyPending,
+          ParseState.SettingMark => Context.MainSemicolonMarkPending,
+          _ => Context.MainSemicolonAlias
+        },
+
+        State.Query => Context.SearchQuery,
+
+        State.Filter => parseState switch
+        {
+          ParseState.FilterBookAlias => Context.SearchFilterBook,
+          ParseState.FilterQuantifier => Context.SearchFilterQuantifier,
+          ParseState.FilterDeciding => activeFilter switch
+          {
+            't' => Context.SearchFilterTestamentDecision,
+            'l' => Context.SearchFilterLanguageDecision,
+            'o' => Context.SearchFilterOrderDecision,
+            'm' => Context.SearchFilterMatchCaseDecision,
+            _ => Context.SearchFilterStart
+          },
+          _ => Context.SearchFilterStart
+        },
+
+        State.Choice when !normalChoosingMode => Context.SearchAbsolutePath,
+        State.Choice when parseState == ParseState.ReadingQuantifier => Context.SearchChoiceQuantifier,
+        State.Choice when parseState == ParseState.FilterBookAlias => Context.SearchChoicePrefixPending,
+        State.Choice => Context.SearchChoiceStart,
+
+        _ => Context.MainBookStart
+      };
     }
 
 
@@ -1213,7 +1248,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           return validity;
         }
         //user (may have) typed an alias to a number
-        if (Quantifiers.TryGetValue(k, out int digit))
+        if (_actionCatalog.TryGetRegularQuantifierValue(k, out int digit))
         {
           quantifier = (quantifier) * 10 + digit;
           validity = EntireCommandStatus.Incomplete;
@@ -1317,54 +1352,23 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       AFilterWasChanged();
     }
 
-    private EntireCommandStatus HistoryCommands(char k)
+    private EntireCommandStatus HistoryCommands(Direct direction)
     {
-      if (k == 'r')
-      {
-        command = new Command { Mode = state, Quantity = 0, Direction = Direct.Up };
-        validity = EntireCommandStatus.Valid;
-        return validity;
-      }
-      if (k == 'z')
-      {
-        command = new Command { Mode = state, Quantity = 0, Direction = Direct.Down };
-        validity = EntireCommandStatus.Valid;
-        return validity;
-      }
-      validity = EntireCommandStatus.Invalid;
+      command = new Command { Mode = state, Quantity = 0, Direction = direction };
+      validity = EntireCommandStatus.Valid;
       return validity;
     }
 
     private EntireCommandStatus FeedMovement(char k)
     {
-      if (k == '.' && parseState != ParseState.ReadingQuantifier)
-      {
-        quantifier = previousQuantifier;
-        return CompleteMovement(Direct.Absolute);
-      }
+      // Search Choice still uses its original character-oriented movement
+      // parser in Stage 2. Its key aliases now come from ActionCatalog, but
+      // its input ownership and command grammar are unchanged.
+      if (state == State.Choice)
+        return FeedSearchChoiceMovement(k);
 
-      if (parseState == ParseState.Start && FastQuantifiers.TryGetValue(k, out int num))
-      {
-        quantifier = num;
-        previousQuantifier = num;
-        return CompleteMovement(Direct.Absolute);
-      }
-
-      //user (may have) typed an alias to a number
-      if (Quantifiers.TryGetValue(k, out int digit))
-      {
-        quantifier = (quantifier) * 10 + digit;
-        if (quantifier > 1000)
-        {
-          return NotValid();
-        }
-        previousQuantifier = quantifier;
-        parseState = ParseState.ReadingQuantifier;
-        validity = EntireCommandStatus.Incomplete;
-        return validity;
-      }
-
-      //user typed an actual number
+      // Actual digits remain ordinary text input. Alias and fast quantities
+      // are action-driven and are deliberately absent from this character path.
       if (char.IsDigit(k))
       {
         quantifier = (quantifier) * 10 + (int)char.GetNumericValue(k);
@@ -1378,19 +1382,57 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         return validity;
       }
 
-      //must be a movement-terminated command
-      if (quantifier == 0) { quantifier = 1; }
+      return NotValid();
+    }
+
+    private EntireCommandStatus FeedSearchChoiceMovement(char k)
+    {
+      if (k == '.' && parseState != ParseState.ReadingQuantifier)
+      {
+        quantifier = previousQuantifier;
+        return CompleteMovement(Direct.Absolute);
+      }
+
+      if (parseState == ParseState.Start &&
+          _actionCatalog.TryGetFastQuantifierValue(k, out int fastQuantity))
+      {
+        quantifier = fastQuantity;
+        previousQuantifier = fastQuantity;
+        return CompleteMovement(Direct.Absolute);
+      }
+
+      if (_actionCatalog.TryGetRegularQuantifierValue(k, out int digit))
+      {
+        quantifier = (quantifier * 10) + digit;
+        if (quantifier > 1000)
+          return NotValid();
+
+        previousQuantifier = quantifier;
+        parseState = ParseState.ReadingQuantifier;
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
+      }
+
+      if (char.IsDigit(k))
+      {
+        quantifier = (quantifier * 10) + (int)char.GetNumericValue(k);
+        if (quantifier > 1000)
+          return NotValid();
+
+        previousQuantifier = quantifier;
+        parseState = ParseState.ReadingQuantifier;
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
+      }
+
+      if (quantifier == 0)
+        quantifier = 1;
 
       if (k == 'j')
-      {
         return CompleteMovement(Direct.Down);
-      }
       if (k == 'k')
-      {
         return CompleteMovement(Direct.Up);
-      }
 
-      //shouldn't reach here
       return NotValid();
     }
 
