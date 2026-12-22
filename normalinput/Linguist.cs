@@ -273,8 +273,9 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     {
       AddCharToCommandInfo(k);
 
-      // Search retains its existing character-oriented parser. Main-window
-      // navigation commands are resolved separately through FeedAction.
+      // Physical Search gestures are resolved before this method by the
+      // semantic keyboard map. Feed(char) remains the ordinary-text path for
+      // query text, filter aliases/values, and absolute-path characters.
       if (state == State.Query || state == State.Filter || state == State.Choice)
       {
         return Search(k);
@@ -449,6 +450,11 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
             quantifier = previousQuantifier;
             return CompleteMovement(Direct.Absolute);
           }
+          if (state == State.Choice && normalChoosingMode && parseState == ParseState.Start)
+          {
+            quantifier = previousQuantifier;
+            return CompleteMovement(Direct.Absolute);
+          }
           return NotValid();
 
         case ActionIds.MarkTeleportPrefix:
@@ -535,9 +541,358 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
             return BackspaceSemicolonAlias(true);
           return NotValid();
 
+        // Search state and Query editing actions. These actions are resolved
+        // from the active Search parser context; ordinary query characters
+        // still enter through Feed(char).
+        case ActionIds.SearchExit:
+          if (!IsSearchState())
+            return NotValid();
+          ExitSearchMode();
+          return validity;
+
+        case ActionIds.SearchNextState:
+          return CycleSearchState(forward: true);
+        case ActionIds.SearchPreviousState:
+          return CycleSearchState(forward: false);
+        case ActionIds.SearchSubmit:
+          return SubmitSearch();
+        case ActionIds.SearchQueryBackspace:
+          return EditSearchQuery(previousWord: false);
+        case ActionIds.SearchQueryDeletePreviousWord:
+          return EditSearchQuery(previousWord: true);
+
+        // Filter selectors are actions only at FilterStart. Book aliases and
+        // numeric/filter values remain ordinary input in their own contexts.
+        case ActionIds.SearchFilterSelectBook:
+          return SelectSearchFilter('b');
+        case ActionIds.SearchFilterSelectChapter:
+          return SelectSearchFilter('c');
+        case ActionIds.SearchFilterSelectVerse:
+          return SelectSearchFilter('v');
+        case ActionIds.SearchFilterSelectTestament:
+          return SelectSearchFilter('t');
+        case ActionIds.SearchFilterSelectLanguage:
+          return SelectSearchFilter('l');
+        case ActionIds.SearchFilterSelectOrder:
+          return SelectSearchFilter('o');
+        case ActionIds.SearchFilterSelectMatchCase:
+          return SelectSearchFilter('m');
+
+        case ActionIds.SearchFilterRemoveBook:
+          if (state != State.Filter || parseState != ParseState.FilterBookAlias || activeFilter != 'b')
+            return NotValid();
+          AddFilter("b", " ", true);
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchFilterFinishQuantifier:
+          return FinishActiveFilterQuantifier(' ');
+        case ActionIds.SearchFilterFinishQuantifierDown:
+          return FinishActiveFilterQuantifier('j');
+        case ActionIds.SearchFilterFinishQuantifierUp:
+          return FinishActiveFilterQuantifier('k');
+
+        case ActionIds.SearchFilterTestamentOld:
+          return ApplySearchFilterDecision('t', 'o');
+        case ActionIds.SearchFilterTestamentNew:
+          return ApplySearchFilterDecision('t', 'n');
+        case ActionIds.SearchFilterTestamentRemove:
+          return ApplySearchFilterDecision('t', ' ', remove: true);
+        case ActionIds.SearchFilterLanguageEnglish:
+          return ApplySearchFilterDecision('l', 'e');
+        case ActionIds.SearchFilterLanguageTagalog:
+          return ApplySearchFilterDecision('l', 't');
+        case ActionIds.SearchFilterLanguageCurrent:
+          return ApplySearchFilterDecision('l', 'c');
+        case ActionIds.SearchFilterOrderAny:
+          return ApplySearchFilterDecision('o', 'a');
+        case ActionIds.SearchFilterOrderStrict:
+          return ApplySearchFilterDecision('o', 's');
+        case ActionIds.SearchFilterMatchCaseFalse:
+          return ApplySearchFilterDecision('m', 'f');
+        case ActionIds.SearchFilterMatchCaseTrue:
+          return ApplySearchFilterDecision('m', 't');
+
+        // Choice mode actions. The two 'g' presses deliberately resolve in
+        // different contexts: the first establishes FilterBookAlias, and the
+        // second is resolved only while SearchChoicePrefixPending is active.
+        case ActionIds.SearchChoiceSelectResult:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          if (HasCurrentSearchResults)
+            FoundTheSearchedVerse();
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchChoiceEscapeNoOp:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+        case ActionIds.SearchChoiceMoveDown20:
+          return MoveSearchChoiceBy(Direct.Down, 20);
+        case ActionIds.SearchChoiceMoveUp20:
+          return MoveSearchChoiceBy(Direct.Up, 20);
+        case ActionIds.SearchChoiceMoveDown40:
+          return MoveSearchChoiceBy(Direct.Down, 40);
+        case ActionIds.SearchChoiceMoveUp40:
+          return MoveSearchChoiceBy(Direct.Up, 40);
+        case ActionIds.SearchChoiceGoTopPrefix:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          parseState = ParseState.FilterBookAlias;
+          // The original parser displays the first g twice while it waits for
+          // the second one. Preserve that pending-command presentation.
+          if (displayToken != '\0')
+            AddCharToCommandInfo(displayToken);
+          else if (!string.IsNullOrEmpty(displayFallback))
+            commandString += displayFallback;
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+        case ActionIds.MoveAbsoluteTop:
+          if (state != State.Choice || !normalChoosingMode || parseState != ParseState.FilterBookAlias)
+            return NotValid();
+          command = new Command { Mode = state, Direction = Direct.Up, Quantity = 0 };
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.MoveAbsoluteBottom:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          command = new Command { Mode = state, Direction = Direct.Down, Quantity = 0 };
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchChoiceAbsolutePathRetain:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          normalChoosingMode = false;
+          commandString = "*" + choiceCommandBuffer;
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchChoiceAbsolutePathClear:
+          if (state != State.Choice || !normalChoosingMode ||
+              parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+            return NotValid();
+          normalChoosingMode = false;
+          choiceCommandBuffer = string.Empty;
+          commandString = "*";
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchChoiceAbsolutePathExit:
+          if (state != State.Choice || normalChoosingMode)
+            return NotValid();
+          normalChoosingMode = true;
+          validity = EntireCommandStatus.Valid;
+          return validity;
+        case ActionIds.SearchChoiceAbsolutePathBackspace:
+          return EditAbsolutePath(previousWord: false);
+        case ActionIds.SearchChoiceAbsolutePathDeletePreviousWord:
+          return EditAbsolutePath(previousWord: true);
+
         default:
           return NotValid();
       }
+    }
+
+    private bool IsSearchState() =>
+      state is State.Query or State.Filter or State.Choice;
+
+    private EntireCommandStatus CycleSearchState(bool forward)
+    {
+      if (!IsSearchState())
+        return NotValid();
+
+      // Match Search(char)'s special empty-query and unfinished-filter rules.
+      if (state == State.Query && !HasSearchCriteria())
+      {
+        commandString = "/" + searchQuery;
+        validity = EntireCommandStatus.Valid;
+        NotifySearchDraftVisibilityChanged();
+        return validity;
+      }
+
+      if (state == State.Filter &&
+          (parseState != ParseState.Start || activeFilter != null))
+      {
+        parseState = ParseState.Start;
+        commandBuffer = string.Empty;
+        quantifier = 0;
+        activeFilter = null;
+        commandString = string.Empty;
+        NotifySearchDraftVisibilityChanged();
+      }
+
+      justANormalStateChange = true;
+      commandString = string.Empty;
+      state = forward
+        ? state switch
+        {
+          State.Query => State.Filter,
+          State.Filter => HasCurrentSearchResults ? State.Choice : State.Query,
+          State.Choice => State.Query,
+          _ => State.Query
+        }
+        : state switch
+        {
+          State.Filter => State.Query,
+          State.Choice => State.Filter,
+          State.Query => HasCurrentSearchResults ? State.Choice : State.Filter,
+          _ => State.Query
+        };
+
+      if (state == State.Query)
+        EnterQueryState();
+      else
+        NotifySearchDraftVisibilityChanged();
+
+      validity = EntireCommandStatus.Valid;
+      return validity;
+    }
+
+    private EntireCommandStatus SubmitSearch()
+    {
+      if (state == State.Query)
+      {
+        // Query text is already synchronized with the draft. Enter submits
+        // only when a real search criterion exists, including the exact
+        // `sudo -i` special-query path handled by ShipOutProperSearchCommand.
+        if (!HasSearchCriteria())
+        {
+          commandString = string.Empty;
+          validity = EntireCommandStatus.Valid;
+          NotifySearchDraftVisibilityChanged();
+          return validity;
+        }
+
+        isAllowed = string.Equals(searchQuery, "sudo -i", StringComparison.Ordinal);
+        state = State.Filter;
+        commandString = string.Empty;
+        return ShipOutProperSearchCommand();
+      }
+
+      if (state == State.Filter)
+      {
+        if (parseState != ParseState.Start || activeFilter != null)
+        {
+          validity = EntireCommandStatus.Incomplete;
+          return validity;
+        }
+
+        if (!HasSearchCriteria())
+        {
+          validity = EntireCommandStatus.Valid;
+          NotifySearchDraftVisibilityChanged();
+          return validity;
+        }
+
+        return ShipOutProperSearchCommand();
+      }
+
+      return NotValid();
+    }
+
+    private EntireCommandStatus EditSearchQuery(bool previousWord)
+    {
+      if (state != State.Query)
+        return NotValid();
+
+      if (previousWord)
+      {
+        searchQuery = DeletePreviousWord(searchQuery);
+      }
+      else if (searchQuery.Length > 0)
+      {
+        searchQuery = searchQuery[..^1];
+      }
+
+      SyncQueryIntoSearchDraft();
+      commandString = "/" + searchQuery;
+      validity = EntireCommandStatus.Incomplete;
+      return validity;
+    }
+
+    private EntireCommandStatus SelectSearchFilter(char filter)
+    {
+      if (state != State.Filter || parseState != ParseState.Start || activeFilter != null)
+        return NotValid();
+
+      switch (filter)
+      {
+        case 'b':
+          parseState = ParseState.FilterBookAlias;
+          break;
+        case 'c':
+        case 'v':
+          parseState = ParseState.FilterQuantifier;
+          break;
+        case 't':
+        case 'l':
+        case 'o':
+        case 'm':
+          parseState = ParseState.FilterDeciding;
+          break;
+        default:
+          return NotValid();
+      }
+
+      activeFilter = filter;
+      validity = EntireCommandStatus.Incomplete;
+      NotifySearchDraftVisibilityChanged();
+      return validity;
+    }
+
+    private EntireCommandStatus ApplySearchFilterDecision(
+        char expectedFilter,
+        char option,
+        bool remove = false)
+    {
+      if (state != State.Filter || parseState != ParseState.FilterDeciding ||
+          activeFilter != expectedFilter)
+        return NotValid();
+
+      AddFilter(expectedFilter.ToString(), option.ToString(), remove);
+      validity = EntireCommandStatus.Valid;
+      return validity;
+    }
+
+    private EntireCommandStatus FinishActiveFilterQuantifier(char terminator)
+    {
+      if (state != State.Filter || parseState != ParseState.FilterQuantifier ||
+          activeFilter is not char filter)
+        return NotValid();
+
+      return FinishFilterQuantifier(terminator, filter.ToString());
+    }
+
+    private EntireCommandStatus MoveSearchChoiceBy(Direct direction, int quantity)
+    {
+      if (state != State.Choice || !normalChoosingMode ||
+          parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+        return NotValid();
+
+      command = new Command { Mode = state, Direction = direction, Quantity = quantity };
+      validity = EntireCommandStatus.Valid;
+      return validity;
+    }
+
+    private EntireCommandStatus EditAbsolutePath(bool previousWord)
+    {
+      if (state != State.Choice || normalChoosingMode)
+        return NotValid();
+
+      if (choiceCommandBuffer.Length == 0)
+      {
+        commandString = "*";
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
+      }
+
+      choiceCommandBuffer = previousWord
+        ? DeletePreviousWord(choiceCommandBuffer)
+        : choiceCommandBuffer[..^1];
+      return ShipOutChoiceCommand(choiceCommandBuffer);
     }
 
     private bool IsNormalParserAtStart() =>
@@ -561,8 +916,11 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       bool chapterOrVerseMovement =
         (state == State.C || state == State.V) &&
         parseState is ParseState.Start or ParseState.ReadingQuantifier;
+      bool searchChoiceMovement =
+        state == State.Choice && normalChoosingMode &&
+        parseState is ParseState.Start or ParseState.ReadingQuantifier;
 
-      if (!bookMovement && !chapterOrVerseMovement)
+      if (!bookMovement && !chapterOrVerseMovement && !searchChoiceMovement)
         return NotValid();
 
       if (bookMovement)
@@ -576,6 +934,38 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     private EntireCommandStatus FeedQuantifierAction(int digitOrQuantity, bool fast)
     {
+      if (state == State.Filter && parseState == ParseState.FilterQuantifier && !fast)
+      {
+        quantifier = (quantifier * 10) + digitOrQuantity;
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
+      }
+
+      if (state == State.Choice && normalChoosingMode)
+      {
+        if (fast)
+        {
+          if (parseState != ParseState.Start)
+            return NotValid();
+
+          quantifier = digitOrQuantity;
+          previousQuantifier = digitOrQuantity;
+          return CompleteMovement(Direct.Absolute);
+        }
+
+        if (parseState is not (ParseState.Start or ParseState.ReadingQuantifier))
+          return NotValid();
+
+        quantifier = (quantifier * 10) + digitOrQuantity;
+        if (quantifier > 1000)
+          return NotValid();
+
+        previousQuantifier = quantifier;
+        parseState = ParseState.ReadingQuantifier;
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
+      }
+
       if (state != State.C && state != State.V)
         return NotValid();
 
@@ -804,485 +1194,125 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     private EntireCommandStatus Search(char k)
     {
-      // A new search session is exited independently of parser details.
-      if (k == '/')
-      {
-        ExitSearchMode();
-        return validity;
-      }
-
-      // Do not let an untouched search session enter Filter mode. It is
-      // still possible to run a filter-only search once at least one
-      // actual search criterion has been supplied, but an entirely
-      // empty draft should remain in Query mode until the user adds one.
-      // Handle both Tab directions because either can otherwise move
-      // Query -> Filter when no results are available.
-      if ((k == '\t' || k == InputKeyTokens.ShiftTab) &&
-          state == State.Query &&
-          !HasSearchCriteria())
-      {
-        commandString = "/" + searchQuery;
-        validity = EntireCommandStatus.Valid;
-        NotifySearchDraftVisibilityChanged();
-        return validity;
-      }
-
-      // Moving focus away from a half-entered filter cancels that
-      // unfinished token rather than carrying filter parser state into
-      // Query or Results mode. Completed filters remain untouched.
-      if ((k == '\t' || k == InputKeyTokens.ShiftTab) &&
-          state == State.Filter &&
-          (parseState != ParseState.Start || activeFilter != null))
-      {
-        parseState = ParseState.Start;
-        commandBuffer = string.Empty;
-        quantifier = 0;
-        activeFilter = null;
-        commandString = string.Empty;
-        NotifySearchDraftVisibilityChanged();
-      }
-
-      // Tab cycles through only useful views. Before a search has
-      // returned results, Choice is omitted from the cycle entirely.
-      if (k == '\t')
-      {
-        justANormalStateChange = true;
-        commandString = string.Empty;
-        state = state switch
-        {
-          State.Query => State.Filter,
-          State.Filter => HasCurrentSearchResults ? State.Choice : State.Query,
-          State.Choice => State.Query,
-          _ => State.Query
-        };
-
-        if (state == State.Query)
-          EnterQueryState();
-        else
-          NotifySearchDraftVisibilityChanged();
-
-        validity = EntireCommandStatus.Valid;
-        return validity;
-      }
-
-      // Shift+Tab follows the same available-view rules in reverse.
-      if (k == InputKeyTokens.ShiftTab)
-      {
-        commandString = string.Empty;
-        justANormalStateChange = true;
-        state = state switch
-        {
-          State.Filter => State.Query,
-          State.Choice => State.Filter,
-          State.Query => HasCurrentSearchResults ? State.Choice : State.Filter,
-          _ => State.Query
-        };
-
-        if (state == State.Query)
-          EnterQueryState();
-        else
-          NotifySearchDraftVisibilityChanged();
-
-        validity = EntireCommandStatus.Valid;
-        return validity;
-      }
-
-      //query state
+      // Physical Search controls are handled by FeedAction after context-aware
+      // gesture resolution. This method receives ordinary text only.
       if (state == State.Query)
       {
-        commandString = "/" + searchQuery;
-        if (k == '\n')
-        {
-          // Query text is already synchronized with the draft.
-          // Enter submits the draft only when it contains an actual
-          // search target. This prevents an empty initial query from
-          // accidentally asking the database for every verse.
-          if (!HasSearchCriteria())
-          {
-            commandString = string.Empty;
-            validity = EntireCommandStatus.Valid;
-            NotifySearchDraftVisibilityChanged();
-            return validity;
-          }
-          isAllowed = state == State.Query && string.Equals(searchQuery, "sudo -i");
-          state = State.Filter;
-          commandString = string.Empty;
-          return ShipOutProperSearchCommand();
-        }
-        else if (k == '\b')
-        {
-          // Backspace is harmless when the query is already empty.
-          if (searchQuery.Length > 0)
-            searchQuery = searchQuery[..^1];
-
-          SyncQueryIntoSearchDraft();
-          commandString = "/" + searchQuery;
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
-        else if (k == InputKeyTokens.CtrlBackspace)
-        {
-          // Ctrl+Backspace removes the previous word. This is also
-          // safe when the query is empty or contains only spaces.
-          searchQuery = DeletePreviousWord(searchQuery);
-
-          SyncQueryIntoSearchDraft();
-          commandString = "/" + searchQuery;
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
-        else if (IsPrivateUseInputToken(k) || k == InputKeyTokens.Escape)
+        if (char.IsControl(k) || IsPrivateUseInputToken(k))
         {
           validity = EntireCommandStatus.Invalid;
           return validity;
         }
-        else
-        {
-          searchQuery += k;
-          SyncQueryIntoSearchDraft();
-          commandString = "/" + searchQuery;
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
+
+        searchQuery += k;
+        SyncQueryIntoSearchDraft();
+        commandString = "/" + searchQuery;
+        validity = EntireCommandStatus.Incomplete;
+        return validity;
       }
 
-      //filter state
-      else if (state == State.Filter)
+      if (state == State.Filter)
       {
-        if (k == '\n')
+        if (activeFilter is null)
+          return NotValid();
+
+        if (parseState == ParseState.FilterBookAlias)
         {
-          // Do not submit while a filter value is half-entered.
-          if (parseState != ParseState.Start || activeFilter != null)
+          // Book aliases are user text, not keybinds. The selector and
+          // space-to-remove gesture are resolved separately in their own
+          // SearchFilterStart / SearchFilterBook contexts.
+          if (char.IsControl(k) || IsPrivateUseInputToken(k))
+            return NotValid();
+
+          commandBuffer += k;
+          if (BCommands.TryGetValue(commandBuffer, out int position))
+          {
+            AddFilter("b", position.ToString(), false);
+            commandBuffer = string.Empty;
+            parseState = ParseState.Start;
+            validity = EntireCommandStatus.Valid;
+            return validity;
+          }
+
+          if (BPrefixes.Contains(commandBuffer))
           {
             validity = EntireCommandStatus.Incomplete;
             return validity;
           }
 
-          if (!HasSearchCriteria())
-          {
-            validity = EntireCommandStatus.Valid;
-            NotifySearchDraftVisibilityChanged();
-            return validity;
-          }
-
-          return ShipOutProperSearchCommand();
-        }
-        //choosing which filter the user wants to change
-        if (parseState == ParseState.Start && activeFilter == null)
-        {
-          switch (k)
-          {
-            case 'b':
-              parseState = ParseState.FilterBookAlias;
-              activeFilter = k;
-              break;
-            case 'c':
-            case 'v':
-              parseState = ParseState.FilterQuantifier;
-              activeFilter = k;
-              break;
-            case 't':
-            case 'l':
-            case 'o':
-            case 'm':
-              parseState = ParseState.FilterDeciding;
-              activeFilter = k;
-              break;
-            default:
-              return NotValid();
-          }
-          validity = EntireCommandStatus.Incomplete;
-          NotifySearchDraftVisibilityChanged();
-          return validity;
+          activeFilter = null;
+          return NotValid();
         }
 
-        //actually editing the filter now
-        else if (activeFilter is char filter)
+        if (parseState == ParseState.FilterQuantifier)
         {
-          if (parseState == ParseState.FilterBookAlias)
-          {
-            if (k == ' ')
-            {
-              AddFilter("b", " ", true);
-              validity = EntireCommandStatus.Valid;
-              return validity;
-            }
-            commandBuffer += k;
+          // Quantity digits and aliases are semantic quantifier actions.
+          // Any remaining character is not a filter value.
+          return NotValid();
+        }
 
-            if (BCommands.TryGetValue(commandBuffer, out int position))
-            {
-              //adding and/or replacing book filter
-              string filterOption = position.ToString();
-              AddFilter("b", filterOption, false);
+        if (parseState == ParseState.FilterDeciding)
+        {
+          // Testament/language/order/match-case options are semantic actions
+          // resolved only in the matching decision context.
+          activeFilter = null;
+          return NotValid();
+        }
 
-              commandBuffer = "";
-              parseState = ParseState.Start;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-            }
+        activeFilter = null;
+        return NotValid();
+      }
 
-            if (BPrefixes.Contains(commandBuffer))
-            {
-              validity = EntireCommandStatus.Incomplete;
-              return validity;
-            }
-            activeFilter = null;
-            return NotValid();
-          }
-          else if (parseState == ParseState.FilterQuantifier)
+      if (state == State.Choice)
+      {
+        if (!normalChoosingMode)
+        {
+          // Only ordinary printable text can extend an absolute path. Escape,
+          // Backspace and Ctrl+Backspace are handled by their semantic actions;
+          // control/private-use tokens must never become path characters.
+          if (char.IsControl(k) || IsPrivateUseInputToken(k))
           {
-            return FinishFilterQuantifier(k, filter.ToString());
-          }
-          else if (parseState == ParseState.FilterDeciding)
-          {
-            switch (filter)
-            {
-              case 't':
-                if (k == 'o' || k == 'n')
-                {
-                  AddFilter(filter.ToString(), k.ToString(), false);
-                  validity = EntireCommandStatus.Valid;
-                  return validity;
-                }
-                else if (k == ' ')
-                {
-                  AddFilter(filter.ToString(), k.ToString(), true);
-                  validity = EntireCommandStatus.Valid;
-                  return validity;
-                }
-                else
-                {
-                  activeFilter = null;
-                  return NotValid();
-                }
-              case 'l':
-                if (k == 'e' || k == 't' || k == 'c')
-                {
-                  AddFilter(filter.ToString(), k.ToString(), false);
-                  validity = EntireCommandStatus.Valid;
-                  return validity;
-                }
-                else
-                {
-                  activeFilter = null;
-                  return NotValid();
-                }
-              case 'o':
-                if (k == 'a' || k == 's')
-                {
-                  AddFilter(filter.ToString(), k.ToString(), false);
-                  validity = EntireCommandStatus.Valid;
-                  return validity;
-                }
-                else
-                {
-                  activeFilter = null;
-                  return NotValid();
-                }
-              case 'm':
-                if (k == 'f' || k == 't')
-                {
-                  AddFilter(filter.ToString(), k.ToString(), false);
-                  validity = EntireCommandStatus.Valid;
-                  return validity;
-                }
-                else
-                {
-                  activeFilter = null;
-                  return NotValid();
-                }
-            }
-          }
-          else
-          {
-            activeFilter = null;
             validity = EntireCommandStatus.Invalid;
             return validity;
           }
-        }
-        activeFilter = null;
-        return NotValid();
-      }
 
-      //choice mode
-      else if (state == State.Choice)
-      {
-
-        if (normalChoosingMode)
-        {
-          if (parseState != ParseState.Start && parseState != ParseState.ReadingQuantifier)
-          {
-            if (k == 'g')
-            {
-              command = new Command { Mode = state, Direction = Direct.Up, Quantity = 0 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-            }
-            return NotValid();
-          }
-
-          switch (k)
-          {
-            case '\n':
-              // Defensive guard: never manufacture a selection
-              // when the current search has no result rows.
-              if (HasCurrentSearchResults)
-                FoundTheSearchedVerse();
-
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case InputKeyTokens.Escape:
-              validity = EntireCommandStatus.Incomplete;
-              return validity;
-
-            case InputKeyTokens.CtrlD:
-              command = new Command { Mode = state, Direction = Direct.Down, Quantity = 20 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case InputKeyTokens.CtrlU:
-              command = new Command { Mode = state, Direction = Direct.Up, Quantity = 20 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case InputKeyTokens.CtrlF:
-              command = new Command { Mode = state, Direction = Direct.Down, Quantity = 40 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case InputKeyTokens.CtrlB:
-              command = new Command { Mode = state, Direction = Direct.Up, Quantity = 40 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case 'g':
-              parseState = ParseState.FilterBookAlias;
-              commandString += k;
-              validity = EntireCommandStatus.Incomplete;
-              return validity;
-
-            case 'G':
-              command = new Command { Mode = state, Direction = Direct.Down, Quantity = 0 };
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case 'i':
-              normalChoosingMode = false;
-              commandString = "*" + choiceCommandBuffer;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            case 'c':
-              normalChoosingMode = false;
-              choiceCommandBuffer = "";
-              commandString = "*";
-              validity = EntireCommandStatus.Valid;
-              return validity;
-
-            default:
-              return FeedMovement(k);
-          }
-        }
-        else
-        {
-
-          //filtering out choices mode
-          switch (k)
-          {
-            case InputKeyTokens.Escape:
-              normalChoosingMode = true;
-              validity = EntireCommandStatus.Valid;
-              return validity;
-            case InputKeyTokens.CtrlD:
-            case InputKeyTokens.CtrlU:
-              break;
-            case '\b':
-              if (choiceCommandBuffer.Length == 0)
-              {
-                // Do not submit an unnecessary empty command.
-                commandString = "*";
-                validity = EntireCommandStatus.Incomplete;
-                return validity;
-              }
-
-              choiceCommandBuffer = choiceCommandBuffer[..^1];
-              break;
-
-            case InputKeyTokens.CtrlBackspace:
-              if (choiceCommandBuffer.Length == 0)
-              {
-                // Ctrl+Backspace on an empty absolute path is
-                // a no-op, not an empty search submission.
-                commandString = "*";
-                validity = EntireCommandStatus.Incomplete;
-                return validity;
-              }
-
-              choiceCommandBuffer = DeletePreviousWord(choiceCommandBuffer);
-              break;
-
-            default:
-              // Never leak an encoded modifier token into the absolute path.
-              if (!IsPrivateUseInputToken(k))
-                choiceCommandBuffer += k;
-              break;
-          }
+          choiceCommandBuffer += k;
           return ShipOutChoiceCommand(choiceCommandBuffer);
         }
-      }
-      else
-      {
-        activeFilter = null;
+
+        // Choice movement, selection, prefixes, quantifiers and submode
+        // switches are all semantic actions. Unbound text is not a command.
         return NotValid();
       }
+
+      activeFilter = null;
+      return NotValid();
     }
 
     private EntireCommandStatus FinishFilterQuantifier(char k, string whichFilter)
     {
+      if (quantifier == 0 && k == ' ')
       {
-        if (quantifier == 0 && k == ' ')
-        {
-          AddFilter(whichFilter, " ", true);
-          validity = EntireCommandStatus.Valid;
-          return validity;
-        }
-        //user (may have) typed an alias to a number
-        if (_actionCatalog.TryGetRegularQuantifierValue(k, out int digit))
-        {
-          quantifier = (quantifier) * 10 + digit;
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
-
-        //user typed an actual number
-        if (char.IsDigit(k))
-        {
-          quantifier = (quantifier) * 10 + (int)char.GetNumericValue(k);
-          validity = EntireCommandStatus.Incomplete;
-          return validity;
-        }
-
-        // A bare j/k means one step, just like ordinary navigation commands.
-        // Without this default, cj/ck/vj/vk were encoded as 0j/0k and did not move.
-        if (quantifier == 0 && (k == 'j' || k == 'k'))
-          quantifier = 1;
-
-        if (k == 'j' || k == 'k' || k == ' ')
-        {
-          string quantifierString = quantifier.ToString();
-          string optionString = quantifierString + k.ToString();
-
-          AddFilter(whichFilter, optionString, false);
-          validity = EntireCommandStatus.Valid;
-          return validity;
-        }
-        else
-        {
-          activeFilter = null;
-          return NotValid();
-        }
+        AddFilter(whichFilter, " ", true);
+        validity = EntireCommandStatus.Valid;
+        return validity;
       }
+
+      // A bare j/k means one step, just like ordinary navigation commands.
+      // Without this default, cj/ck/vj/vk would be encoded as 0j/0k.
+      if (quantifier == 0 && (k == 'j' || k == 'k'))
+        quantifier = 1;
+
+      if (k == 'j' || k == 'k' || k == ' ')
+      {
+        string optionString = quantifier.ToString() + k;
+        AddFilter(whichFilter, optionString, false);
+        validity = EntireCommandStatus.Valid;
+        return validity;
+      }
+
+      activeFilter = null;
+      return NotValid();
     }
 
     public string CurrentCommandInfo()
@@ -1361,12 +1391,6 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     private EntireCommandStatus FeedMovement(char k)
     {
-      // Search Choice still uses its original character-oriented movement
-      // parser in Stage 2. Its key aliases now come from ActionCatalog, but
-      // its input ownership and command grammar are unchanged.
-      if (state == State.Choice)
-        return FeedSearchChoiceMovement(k);
-
       // Actual digits remain ordinary text input. Alias and fast quantities
       // are action-driven and are deliberately absent from this character path.
       if (char.IsDigit(k))
@@ -1381,57 +1405,6 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         validity = EntireCommandStatus.Incomplete;
         return validity;
       }
-
-      return NotValid();
-    }
-
-    private EntireCommandStatus FeedSearchChoiceMovement(char k)
-    {
-      if (k == '.' && parseState != ParseState.ReadingQuantifier)
-      {
-        quantifier = previousQuantifier;
-        return CompleteMovement(Direct.Absolute);
-      }
-
-      if (parseState == ParseState.Start &&
-          _actionCatalog.TryGetFastQuantifierValue(k, out int fastQuantity))
-      {
-        quantifier = fastQuantity;
-        previousQuantifier = fastQuantity;
-        return CompleteMovement(Direct.Absolute);
-      }
-
-      if (_actionCatalog.TryGetRegularQuantifierValue(k, out int digit))
-      {
-        quantifier = (quantifier * 10) + digit;
-        if (quantifier > 1000)
-          return NotValid();
-
-        previousQuantifier = quantifier;
-        parseState = ParseState.ReadingQuantifier;
-        validity = EntireCommandStatus.Incomplete;
-        return validity;
-      }
-
-      if (char.IsDigit(k))
-      {
-        quantifier = (quantifier * 10) + (int)char.GetNumericValue(k);
-        if (quantifier > 1000)
-          return NotValid();
-
-        previousQuantifier = quantifier;
-        parseState = ParseState.ReadingQuantifier;
-        validity = EntireCommandStatus.Incomplete;
-        return validity;
-      }
-
-      if (quantifier == 0)
-        quantifier = 1;
-
-      if (k == 'j')
-        return CompleteMovement(Direct.Down);
-      if (k == 'k')
-        return CompleteMovement(Direct.Up);
 
       return NotValid();
     }
@@ -1803,7 +1776,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     }
 
     private static bool IsPrivateUseInputToken(char value) =>
-      value >= '\uE000' && value <= '\uE2FF';
+      value >= '\uE000' && value <= '\uF8FF';
 
     public CommandVisualState GetCommandVisualState(bool classic)
     {

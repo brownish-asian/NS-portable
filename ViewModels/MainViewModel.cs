@@ -665,14 +665,10 @@ public partial class MainViewModel : ViewModelBase
 
     public void HandleKeyPress(KeyEventArgs e)
     {
-        bool inSearchMode = _linguist.getState() is State.Query or State.Filter or State.Choice;
-
-        // Search's local parser bindings remain character-driven until Stage 3.
-        // Only application-level shortcuts are resolved while Search owns input.
-        KeyboardContext context = inSearchMode
-            ? new KeyboardContext(Context.MainApplication, includeMainApplicationBindings: false)
-            : new KeyboardContext(_linguist.GetKeyboardContext());
-
+        // Resolve every key in the parser's effective context. MainApplication
+        // bindings retain priority, including while Search owns input; only an
+        // unbound gesture is converted to ordinary text by InputHandler.
+        KeyboardContext context = new(_linguist.GetKeyboardContext());
         ResolutionResult resolution = _keyboardResolver.Resolve(
             e,
             context,
@@ -694,18 +690,9 @@ public partial class MainViewModel : ViewModelBase
 
             if (actionId.Value == ActionIds.ToggleHints)
             {
-                if (inSearchMode)
-                {
-                    // The original hint shortcut is intentionally not active
-                    // in Search; its produced character belongs to Search input.
-                    char searchInput = _inputHandler.ProcessKey(e);
-                    if (searchInput != '\0')
-                        HandleInputCharacter(searchInput);
-                }
-                else
-                {
-                    ToggleNavigationHints();
-                }
+                // This action is only bound in the Book, Chapter and Verse
+                // navigation contexts. In Search, '?' remains ordinary text.
+                ToggleNavigationHints();
                 return;
             }
 

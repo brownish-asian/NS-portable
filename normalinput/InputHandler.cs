@@ -28,6 +28,9 @@ namespace navigationshurely.normalinput
 
     public char ProcessKey(KeyEventArgs e)
     {
+      // MainViewModel resolves configured semantic gestures first. This
+      // conversion is only the fallback for ordinary text and legacy parser
+      // input; it is not used to decide which action a gesture represents.
       return (KeyToChar(e.KeyModifiers, e.Key));
 
     }

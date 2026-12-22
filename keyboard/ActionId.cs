@@ -89,6 +89,7 @@ public static class ActionIds
     public const string SearchFilterMatchCaseTrue = "search.filter.match-case.true";
 
     public const string SearchChoiceSelectResult = "search.choice.select-result";
+    public const string SearchChoiceEscapeNoOp = "search.choice.escape-noop";
     public const string SearchChoiceMoveDown20 = "search.choice.move.down-20";
     public const string SearchChoiceMoveUp20 = "search.choice.move.up-20";
     public const string SearchChoiceMoveDown40 = "search.choice.move.down-40";

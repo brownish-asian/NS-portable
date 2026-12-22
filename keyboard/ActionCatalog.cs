@@ -198,12 +198,32 @@ public sealed class ActionCatalog
         [Context.MainChapterQuantifier, Context.MainVerseQuantifier, Context.SearchChoiceQuantifier];
         Context[] searchChoiceContexts =
         [Context.SearchChoiceStart, Context.SearchChoiceQuantifier];
+        Context[] searchSubmitContexts =
+        [
+            Context.SearchQuery,
+            Context.SearchFilterStart,
+            Context.SearchFilterBook,
+            Context.SearchFilterQuantifier,
+            Context.SearchFilterDecision,
+            Context.SearchFilterTestamentDecision,
+            Context.SearchFilterLanguageDecision,
+            Context.SearchFilterOrderDecision,
+            Context.SearchFilterMatchCaseDecision
+        ];
         Context[] helpContexts = [Context.HelpWindow, Context.HelpWindowSecondG];
 
-        // Application-level shortcuts. MainApplication is resolved before a
-        // local main-window context; HelpWindow and FreeMove use their own routes.
-        Add(ActionIds.ToggleHints, "Toggle navigation hints", ActionCategory.Application, true,
-            [Context.MainApplication], "Shift+OemQuestion");
+        // Navigation hints are only relevant in the three Bible navigation
+        // modes. Keeping this binding out of MainApplication lets '?' remain
+        // ordinary text in every Search context.
+        Add(ActionIds.ToggleHints, "Toggle navigation hints", ActionCategory.Application, false,
+            [
+                Context.MainBookStart,
+                Context.MainBookAlias,
+                Context.MainChapterStart,
+                Context.MainChapterQuantifier,
+                Context.MainVerseStart,
+                Context.MainVerseQuantifier
+            ], "Shift+OemQuestion");
         Add(ActionIds.OpenTerminal, "Open the admin terminal", ActionCategory.Application, true,
             [Context.MainApplication], "Ctrl+T");
         Add(ActionIds.Quit, "Quit the application", ActionCategory.Application, true,
@@ -265,6 +285,18 @@ public sealed class ActionCatalog
                     defaults.Add(new DefaultKeyBinding(context, G(alias.ToString().ToUpperInvariant())));
 
                 defaults.Add(new DefaultKeyBinding(context, G(value.ToString())));
+
+                // Search's original character parser also accepted numpad
+                // digits. Keep those as physical semantic bindings in Search
+                // quantifier contexts without changing Stage 2 main bindings.
+                if (context is Context.SearchChoiceStart or
+                    Context.SearchChoiceQuantifier or Context.SearchFilterQuantifier)
+                {
+                    defaults.Add(new DefaultKeyBinding(context, G($"NumPad{value}")));
+                    // InputHandler historically ignores Shift for numpad
+                    // digits, so preserve that accepted combination too.
+                    defaults.Add(new DefaultKeyBinding(context, G($"Shift+NumPad{value}")));
+                }
             }
 
             AddPerContext(id, name, ActionCategory.Quantifier, false, quantityContexts, defaults);
@@ -321,8 +353,12 @@ public sealed class ActionCatalog
             searchContexts, "Tab");
         Add(ActionIds.SearchPreviousState, "Move to the previous Search view", ActionCategory.Search, false,
             searchContexts, "Shift+Tab");
+        // Enter is handled before the Filter parser's sub-state switch. Keep
+        // it resolvable in every Filter sub-context so the parser can preserve
+        // its existing incomplete-filter response rather than treating Enter
+        // as an invalid filter value.
         Add(ActionIds.SearchSubmit, "Submit the current search", ActionCategory.Search, false,
-            [Context.SearchQuery, Context.SearchFilterStart], "Enter");
+            searchSubmitContexts, "Enter");
         Add(ActionIds.SearchQueryBackspace, "Delete the previous search character", ActionCategory.Search, false,
             [Context.SearchQuery], "Backspace");
         Add(ActionIds.SearchQueryDeletePreviousWord, "Delete the previous search word", ActionCategory.Search, false,
@@ -399,11 +435,12 @@ public sealed class ActionCatalog
         Add(ActionIds.SearchChoiceAbsolutePathDeletePreviousWord, "Delete the previous absolute-path word", ActionCategory.Search, false,
             [Context.SearchAbsolutePath], "Ctrl+Backspace");
 
-        // In normal Choice mode Escape is an intentional no-op. In Absolute
-        // Path mode it has the explicit exit action above.
-        AddPerContext("search.choice.escape-noop", "Consume Escape in normal Choice mode",
-            ActionCategory.Search, false, searchChoiceContexts,
-            searchChoiceContexts.Select(context => new DefaultKeyBinding(context, G("Escape"))));
+        // In normal Choice mode Escape is an intentional no-op. It remains a
+        // semantic action so Linguist can preserve the parser's existing
+        // incomplete-command feedback. In Absolute Path mode it exits that
+        // submode through the separate action above.
+        Add(ActionIds.SearchChoiceEscapeNoOp, "Keep normal Search Choice mode active", ActionCategory.Search, false,
+            searchChoiceContexts, "Escape");
 
         // HelpWindow has its own key route and a pending second-G context.
         Add(ActionIds.HelpScrollDown, "Scroll the help document down", ActionCategory.Help, true,
