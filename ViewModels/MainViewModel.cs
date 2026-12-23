@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -50,6 +52,14 @@ public partial class MainViewModel : ViewModelBase
     private static readonly IBrush HudSearchBorder = new SolidColorBrush(Color.Parse("#806C8798"));
     private static readonly IBrush HudSearchAccent = new SolidColorBrush(Color.Parse("#FF83AEB5"));
 
+    // Command-state fills are a fixed palette. Share the brush instances rather
+    // than parsing the same hex values and allocating new brushes per refresh.
+    private static readonly IBrush CommandIncompleteBrush = new SolidColorBrush(Color.Parse("#FF55C8D0"));
+    private static readonly IBrush CommandInvalidBrush = new SolidColorBrush(Color.Parse("#FFFF6B78"));
+    private static readonly IBrush CommandValidBrush = new SolidColorBrush(Color.Parse("#FF8ED6A5"));
+    private static readonly IBrush CommandValidSubtleBrush = new SolidColorBrush(Color.Parse("#55071320"));
+    private static readonly IBrush CommandDefaultBrush = new SolidColorBrush(Color.Parse("#FFC5CED8"));
+
     private static readonly string[] BackgroundAssetNames =
     [
         "dbw02.jpg",
@@ -86,6 +96,13 @@ public partial class MainViewModel : ViewModelBase
     private readonly MapService _keyboardMapService;
     private readonly KeyboardCommandService _keyboardCommandService;
     private readonly Resolver _keyboardResolver;
+    private readonly object _settingsSaveSync = new();
+    private readonly SemaphoreSlim _settingsWriteGate = new(1, 1);
+    private CancellationTokenSource? _queuedNavigationSaveCts;
+    private long _settingsSaveGeneration;
+    private int _lastCapturedBookmarkVersion = -1;
+
+    private const int NavigationSettingsSaveDelayMilliseconds = 300;
 
     [ObservableProperty]
     private string _titleText = "";
@@ -489,18 +506,26 @@ public partial class MainViewModel : ViewModelBase
         if (state is not (State.B or State.C or State.V))
             return false;
 
-        int steps = Math.Max(1, (int)Math.Round(Math.Abs(verticalDelta))) * _scrollSpeed;
-        _navigator.ProcessCommand(new Command
+        _manager.BeginUpdateBatch();
+        try
         {
-            Mode = state,
-            Direction = verticalDelta > 0 ? Direct.Up : Direct.Down,
-            Quantity = steps
-        });
-        NavigationAnimationRequested?.Invoke(state);
+            int steps = Math.Max(1, (int)Math.Round(Math.Abs(verticalDelta))) * _scrollSpeed;
+            _navigator.ProcessCommand(new Command
+            {
+                Mode = state,
+                Direction = verticalDelta > 0 ? Direct.Up : Direct.Down,
+                Quantity = steps
+            });
+            NavigationAnimationRequested?.Invoke(state);
 
-        InterfaceUpdate(commandWasProcessedByNavigator: true);
-        SaveSettings();
-        return true;
+            InterfaceUpdate(commandWasProcessedByNavigator: true);
+            QueueNavigationSettingsSave();
+            return true;
+        }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
     }
 
     public Config GetLayoutConfig(UserInterface control) =>
@@ -620,7 +645,7 @@ public partial class MainViewModel : ViewModelBase
     {
         UpdateSettingsSnapshot();
         _appSettings.AliasOverrides = _aliasCatalogue.ExportOverrides(previousOverrides);
-        _settingsGuy.saVe(_appSettings);
+        WriteSettingsSnapshotSynchronously();
     }
 
     private void RefreshProfileBrushes()
@@ -778,12 +803,20 @@ public partial class MainViewModel : ViewModelBase
 
     private void HandleInputCharacter(char input)
     {
-        // Linguist raises AdminSession synchronously while submitting the exact
-        // `sudo -i` query. A successful grant consumes that special command;
-        // an unsuccessful first attempt continues through normal Bible search.
-        _adminUnlockAcceptedForCurrentCommand = false;
-        EntireCommandStatus status = _linguist.Feed(input);
-        CompleteLinguistInput(status);
+        _manager.BeginUpdateBatch();
+        try
+        {
+            // Linguist raises AdminSession synchronously while submitting the exact
+            // `sudo -i` query. A successful grant consumes that special command;
+            // an unsuccessful first attempt continues through normal Bible search.
+            _adminUnlockAcceptedForCurrentCommand = false;
+            EntireCommandStatus status = _linguist.Feed(input);
+            CompleteLinguistInput(status);
+        }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
     }
 
     private void HandleInputAction(
@@ -791,9 +824,17 @@ public partial class MainViewModel : ViewModelBase
         char displayToken = '\0',
         string? displayFallback = null)
     {
-        _adminUnlockAcceptedForCurrentCommand = false;
-        EntireCommandStatus status = _linguist.FeedAction(actionId, displayToken, displayFallback);
-        CompleteLinguistInput(status);
+        _manager.BeginUpdateBatch();
+        try
+        {
+            _adminUnlockAcceptedForCurrentCommand = false;
+            EntireCommandStatus status = _linguist.FeedAction(actionId, displayToken, displayFallback);
+            CompleteLinguistInput(status);
+        }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
     }
 
     private void CompleteLinguistInput(EntireCommandStatus status)
@@ -820,7 +861,7 @@ public partial class MainViewModel : ViewModelBase
         // Only complete commands are written. Partial input and transient
         // search/UI state are deliberately not persisted.
         if (commandWasProcessedByNavigator)
-            SaveSettings();
+            QueueNavigationSettingsSave();
     }
 
     private void SetScrollWheelNavigationEnabled(bool enabled)
@@ -853,15 +894,23 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(InstantSearchEnabled));
         SaveSettings();
 
-        if (enabled)
+        _manager.BeginUpdateBatch();
+        try
         {
-            RunInstantSearchIfNeeded();
-            InterfaceUpdate(commandWasProcessedByNavigator: true);
+            if (enabled)
+            {
+                RunInstantSearchIfNeeded();
+                InterfaceUpdate(commandWasProcessedByNavigator: true);
+            }
+            else
+            {
+                _linguist.MarkInstantSearchCompleted();
+                UpdateSearchHintsAndPromptVisibility();
+            }
         }
-        else
+        finally
         {
-            _linguist.MarkInstantSearchCompleted();
-            UpdateSearchHintsAndPromptVisibility();
+            _manager.EndUpdateBatch();
         }
     }
 
@@ -998,11 +1047,11 @@ public partial class MainViewModel : ViewModelBase
             OnUserScrolledSomewhere();
     }
 
+    // Manager list modes are homogeneous (Verse, MarkEntry, or one suggestion
+    // type), so the first row completely identifies the visual item template.
+    // In particular, never scan a 30k-row search list just to detect its type.
     private static string GetItemTypeSignature(IEnumerable<object?> items) =>
-        string.Join("|", items
-            .OfType<object>()
-            .Select(item => item.GetType().FullName ?? item.GetType().Name)
-            .Distinct(StringComparer.Ordinal));
+        items.FirstOrDefault()?.GetType().FullName ?? string.Empty;
 
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
@@ -1162,17 +1211,20 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Writes only settings represented by the current Avalonia build.
-    /// Called after completed state-changing commands and again on close.
+    /// Writes the current settings snapshot synchronously for explicit
+    /// preference changes and shutdown. Normal navigation uses the debounced
+    /// background writer below.
     /// </summary>
     public void SaveSettings()
     {
         UpdateSettingsSnapshot();
-        SaveProfiles();
 
         try
         {
-            _settingsGuy.saVe(_appSettings);
+            // This synchronous path is reserved for explicit preference changes
+            // and shutdown. Normal completed navigation uses the debounced writer
+            // below, so disk flushes never sit on the input/UI thread.
+            WriteSettingsSnapshotSynchronously();
         }
         catch (Exception ex)
         {
@@ -1182,28 +1234,182 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private void UpdateSettingsSnapshot()
+
+    private void QueueNavigationSettingsSave()
+    {
+        // Do not enqueue a disk write for a command that did not change any
+        // persisted navigation or preference state (for example help/copy).
+        if (!UpdateSettingsSnapshot())
+            return;
+
+        AppSettings snapshot = CloneSettingsForPersistence(_appSettings);
+        var source = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        long generation;
+
+        lock (_settingsSaveSync)
+        {
+            previous = _queuedNavigationSaveCts;
+            _queuedNavigationSaveCts = source;
+            generation = ++_settingsSaveGeneration;
+        }
+
+        CancelSafely(previous);
+        _ = PersistNavigationSettingsAfterDelayAsync(snapshot, source, generation);
+    }
+
+    private async Task PersistNavigationSettingsAfterDelayAsync(
+        AppSettings snapshot,
+        CancellationTokenSource source,
+        long generation)
+    {
+        try
+        {
+            await Task.Delay(NavigationSettingsSaveDelayMilliseconds, source.Token)
+                .ConfigureAwait(false);
+
+            await _settingsWriteGate.WaitAsync(source.Token).ConfigureAwait(false);
+            try
+            {
+                lock (_settingsSaveSync)
+                {
+                    if (generation != _settingsSaveGeneration ||
+                        !ReferenceEquals(_queuedNavigationSaveCts, source))
+                    {
+                        return;
+                    }
+                }
+
+                // SettingsGuy retains its atomic temp-file + durable-flush write;
+                // only the thread performing that work has changed.
+                await Task.Run(() => _settingsGuy.saVe(snapshot)).ConfigureAwait(false);
+            }
+            finally
+            {
+                _settingsWriteGate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer navigation superseded this snapshot, or shutdown flushed it.
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Queued navigation settings could not be saved: {ex}");
+        }
+        finally
+        {
+            lock (_settingsSaveSync)
+            {
+                if (ReferenceEquals(_queuedNavigationSaveCts, source))
+                    _queuedNavigationSaveCts = null;
+            }
+            source.Dispose();
+        }
+    }
+
+    private void WriteSettingsSnapshotSynchronously()
+    {
+        CancellationTokenSource? pending;
+        lock (_settingsSaveSync)
+        {
+            ++_settingsSaveGeneration;
+            pending = _queuedNavigationSaveCts;
+            _queuedNavigationSaveCts = null;
+        }
+
+        CancelSafely(pending);
+
+        _settingsWriteGate.Wait();
+        try
+        {
+            _settingsGuy.saVe(CloneSettingsForPersistence(_appSettings));
+        }
+        finally
+        {
+            _settingsWriteGate.Release();
+        }
+    }
+
+    private static void CancelSafely(CancellationTokenSource? source)
+    {
+        try { source?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static AppSettings CloneSettingsForPersistence(AppSettings source)
+    {
+        // The mutable collections in AppSettings are replaced, never edited in
+        // place, by this ViewModel. Sharing these immutable snapshots keeps the
+        // per-navigation debounce cheap while scalar values are captured here.
+        return new AppSettings
+        {
+            LastBookNumber = source.LastBookNumber,
+            LastChapterNumber = source.LastChapterNumber,
+            LastVerseNumber = source.LastVerseNumber,
+            LastTranslationNumber = source.LastTranslationNumber,
+            LastPreferredLayout = source.LastPreferredLayout,
+            LastOptionsHint = source.LastOptionsHint,
+            InstantSearchEnabled = source.InstantSearchEnabled,
+            ScrollWheelNavigationEnabled = source.ScrollWheelNavigationEnabled,
+            ScrollSpeed = source.ScrollSpeed,
+            LastBackgroundAssetName = source.LastBackgroundAssetName,
+            LastMarks = source.LastMarks,
+            AliasOverrides = source.AliasOverrides,
+            AdminVerifiedUserIdentity = source.AdminVerifiedUserIdentity,
+            AdminRevocationPasswordHash = source.AdminRevocationPasswordHash,
+            AdminRevocationPasswordSalt = source.AdminRevocationPasswordSalt
+        };
+    }
+
+    private bool UpdateSettingsSnapshot()
     {
         Verse currentVerse = _navigator.CurrentVerse;
+        int translationNumber = _database.TranslationNumber();
+        int preferredLayout = IsClassicLayout ? 1 : 0;
+        string backgroundAssetName = BackgroundAssetNames[_backgroundIndex];
+        bool bookmarkDataChanged = _lastCapturedBookmarkVersion != _navigator.BookmarkVersion;
+
+        bool changed = bookmarkDataChanged ||
+            _appSettings.LastBookNumber != currentVerse.BookId ||
+            _appSettings.LastChapterNumber != currentVerse.Chapter ||
+            _appSettings.LastVerseNumber != currentVerse.VerseNumber ||
+            _appSettings.LastTranslationNumber != translationNumber ||
+            _appSettings.LastPreferredLayout != preferredLayout ||
+            _appSettings.LastOptionsHint != _optionsVisible ||
+            _appSettings.InstantSearchEnabled != _instantSearchEnabled ||
+            _appSettings.ScrollWheelNavigationEnabled != _scrollWheelNavigationEnabled ||
+            _appSettings.ScrollSpeed != _scrollSpeed ||
+            !string.Equals(_appSettings.LastBackgroundAssetName, backgroundAssetName, StringComparison.Ordinal);
+
         _appSettings.LastBookNumber = currentVerse.BookId;
         _appSettings.LastChapterNumber = currentVerse.Chapter;
         _appSettings.LastVerseNumber = currentVerse.VerseNumber;
-        _appSettings.LastTranslationNumber = _database.TranslationNumber();
-        _appSettings.LastPreferredLayout = IsClassicLayout ? 1 : 0;
+        _appSettings.LastTranslationNumber = translationNumber;
+        _appSettings.LastPreferredLayout = preferredLayout;
         _appSettings.LastOptionsHint = _optionsVisible;
         _appSettings.InstantSearchEnabled = _instantSearchEnabled;
         _appSettings.ScrollWheelNavigationEnabled = _scrollWheelNavigationEnabled;
         _appSettings.ScrollSpeed = _scrollSpeed;
-        _appSettings.LastBackgroundAssetName = BackgroundAssetNames[_backgroundIndex];
-        _appSettings.LastMarks = _navigator.BookMarks()
-            .ToDictionary(
-                pair => pair.Key,
-                pair => new VerseReference
-                {
-                    BookId = pair.Value.BookId,
-                    Chapter = pair.Value.Chapter,
-                    VerseNumber = pair.Value.VerseNumber
-                });
+        _appSettings.LastBackgroundAssetName = backgroundAssetName;
+
+        // Bookmark data is stable across ordinary verse movement. Only rebuild
+        // the persisted dictionary when Navigator reports an actual mark edit.
+        if (bookmarkDataChanged)
+        {
+            _appSettings.LastMarks = _navigator.BookMarks()
+                .ToDictionary(
+                    pair => pair.Key,
+                    pair => new VerseReference
+                    {
+                        BookId = pair.Value.BookId,
+                        Chapter = pair.Value.Chapter,
+                        VerseNumber = pair.Value.VerseNumber
+                    });
+            _lastCapturedBookmarkVersion = _navigator.BookmarkVersion;
+        }
+
+        return changed;
     }
 
     // Unlike the ordinary best-effort settings save, security changes must
@@ -1211,7 +1417,9 @@ public partial class MainViewModel : ViewModelBase
     private void PersistAdminSecuritySettings()
     {
         UpdateSettingsSnapshot();
-        _settingsGuy.saVe(_appSettings);
+        // Security persistence remains synchronous and failure-visible. This
+        // also invalidates any older queued navigation snapshot before writing.
+        WriteSettingsSnapshotSynchronously();
     }
 
     public void ReleaseResources()
@@ -1396,11 +1604,11 @@ public partial class MainViewModel : ViewModelBase
 
     private static IBrush GetCommandBackground(CommandVisualState state) => state switch
     {
-        CommandVisualState.Incomplete => new SolidColorBrush(Color.Parse("#FF55C8D0")),
-        CommandVisualState.Invalid => new SolidColorBrush(Color.Parse("#FFFF6B78")),
-        CommandVisualState.Valid => new SolidColorBrush(Color.Parse("#FF8ED6A5")),
-        CommandVisualState.ValidSubtle => new SolidColorBrush(Color.Parse("#55071320")),
-        _ => new SolidColorBrush(Color.Parse("#FFC5CED8"))
+        CommandVisualState.Incomplete => CommandIncompleteBrush,
+        CommandVisualState.Invalid => CommandInvalidBrush,
+        CommandVisualState.Valid => CommandValidBrush,
+        CommandVisualState.ValidSubtle => CommandValidSubtleBrush,
+        _ => CommandDefaultBrush
     };
 
     private void UpdateGuidedInterface(string commandInfo, State currentState)
@@ -1555,13 +1763,34 @@ public partial class MainViewModel : ViewModelBase
         // Re-selecting S must not erase a partially typed semicolon command.
         if (target.Value != State.S || _linguist.getState() != State.S)
         {
-            _linguist.SelectNavigationMode(target.Value);
-            InterfaceUpdate();
+            _manager.BeginUpdateBatch();
+            try
+            {
+                _linguist.SelectNavigationMode(target.Value);
+                InterfaceUpdate();
+            }
+            finally
+            {
+                _manager.EndUpdateBatch();
+            }
         }
     }
 
 
     public void HandleRightListItemClick(object? item)
+    {
+        _manager.BeginUpdateBatch();
+        try
+        {
+            HandleRightListItemClickCore(item);
+        }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
+    }
+
+    private void HandleRightListItemClickCore(object? item)
     {
         switch (item)
         {
@@ -1569,7 +1798,7 @@ public partial class MainViewModel : ViewModelBase
                 _navigator.SetCurrentVerse(clickedVerse);
                 NavigationAnimationRequested?.Invoke(State.V);
                 InterfaceUpdate();
-                SaveSettings();
+                QueueNavigationSettingsSave();
                 break;
 
             case BookNameEntry clickedBook:
@@ -1582,7 +1811,7 @@ public partial class MainViewModel : ViewModelBase
                 });
                 NavigationAnimationRequested?.Invoke(State.B);
                 InterfaceUpdate(commandWasProcessedByNavigator: true);
-                SaveSettings();
+                QueueNavigationSettingsSave();
                 break;
 
             case QuantifierEntry clickedQuantifier:
@@ -1597,7 +1826,7 @@ public partial class MainViewModel : ViewModelBase
                     NavigationAnimationRequested?.Invoke(State.S);
                     _linguist.ClearSuggestionInput();
                     InterfaceUpdate();
-                    SaveSettings();
+                    QueueNavigationSettingsSave();
                 }
                 break;
 
@@ -1608,6 +1837,19 @@ public partial class MainViewModel : ViewModelBase
     }
 
     public void HandleBottomListItemClick(object? item)
+    {
+        _manager.BeginUpdateBatch();
+        try
+        {
+            HandleBottomListItemClickCore(item);
+        }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
+    }
+
+    private void HandleBottomListItemClickCore(object? item)
     {
         switch (item)
         {

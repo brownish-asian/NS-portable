@@ -15,6 +15,7 @@ public class BibleDatabase
     private SqliteConnection _connection;
     private string _databasePath;
     private int translationNumber;
+    private string? _translationNameCache;
     private static BibleDatabase? databaseInstance;
 
     private static string UserDatabasePath => Path.Combine(
@@ -112,7 +113,10 @@ public class BibleDatabase
             : 1;
 
         if (databaseInstance.translationNumber != requestedTranslation)
+        {
             databaseInstance.InvalidateChapterCatalog();
+            databaseInstance.InvalidateTranslationNameCache();
+        }
 
         databaseInstance.translationNumber = requestedTranslation;
         return databaseInstance;
@@ -186,11 +190,17 @@ public class BibleDatabase
 
     public string TranslationName()
     {
+        if (_translationNameCache != null)
+            return _translationNameCache;
+
         using var command = _connection.CreateCommand();
         command.CommandText = "SELECT Name FROM Translations WHERE Id = $id LIMIT 1;";
         command.Parameters.AddWithValue("$id", translationNumber);
-        return command.ExecuteScalar()?.ToString() ?? "UNKNOWN TRANSLATION";
+        _translationNameCache = command.ExecuteScalar()?.ToString() ?? "UNKNOWN TRANSLATION";
+        return _translationNameCache;
     }
+
+    private void InvalidateTranslationNameCache() => _translationNameCache = null;
 
     public int TranslationNumber()
     {
@@ -204,6 +214,7 @@ public class BibleDatabase
         int oldTranslation = translationNumber;
         translationNumber = translationNumber == 1 ? 2 : 1;
         InvalidateChapterCatalog();
+        InvalidateTranslationNameCache();
     }
 
     public void UseTranslation(int translationId)
@@ -219,6 +230,7 @@ public class BibleDatabase
         int oldTranslation = translationNumber;
         translationNumber = translationId;
         InvalidateChapterCatalog();
+        InvalidateTranslationNameCache();
         ClearVerseCache();
     }
 
@@ -596,7 +608,10 @@ public class BibleDatabase
         transaction.Commit();
 
         if (translationNumber == translationId)
+        {
             translationNumber = 1;
+            InvalidateTranslationNameCache();
+        }
 
         InvalidateChapterCatalog();
         ClearVerseCache();

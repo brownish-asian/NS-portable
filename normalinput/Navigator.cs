@@ -51,6 +51,7 @@ public class Navigator
 
 
     public Verse CurrentVerse { get; private set; }
+    public int BookmarkVersion { get; private set; }
 
     public Navigator(
         BibleDatabase database,
@@ -1212,12 +1213,21 @@ public class Navigator
 
     private void SetMarkVerse(int character)
     {
+        if (markedVerses.TryGetValue(character, out VerseReference? existing) &&
+            existing.BookId == CurrentVerse.BookId &&
+            existing.Chapter == CurrentVerse.Chapter &&
+            existing.VerseNumber == CurrentVerse.VerseNumber)
+        {
+            return;
+        }
+
         markedVerses[character] = new VerseReference
         {
             BookId = CurrentVerse.BookId,
             Chapter = CurrentVerse.Chapter,
             VerseNumber = CurrentVerse.VerseNumber
         };
+        unchecked { BookmarkVersion++; }
     }
 
     public CommandVisualState GetCommandVisualState() => validityCheck switch

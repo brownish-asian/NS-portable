@@ -417,6 +417,9 @@ public partial class MainWindow : Window
             vm.ProfileChanged -= OnProfileChanged;
             vm.NavigationAnimationRequested -= OnNavigationAnimationRequested;
             vm.ListSurfaceStateChanged -= OnListSurfaceStateChanged;
+            // Keep the profile filesystem's final durable snapshot separate
+            // from ordinary settings and Bible navigation persistence.
+            vm.SaveProfiles();
             vm.SaveSettings();
             vm.ReleaseResources();
         }

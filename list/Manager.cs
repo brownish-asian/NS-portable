@@ -28,6 +28,23 @@ public class Manager
     private bool _marksVisible;
     private bool _optionsVisible = true;
     private bool _isGuidedLayout = true;
+    private int _updateBatchDepth;
+    private bool _updatePending;
+    private RightListMode _lastRightListMode;
+    private List<Verse>? _lastSearchResultsSource;
+    private int _lastBookmarkVersion = -1;
+    private int _lastBookmarkTranslationNumber = -1;
+    private State _lastObservedState;
+    private bool _lastObservedGuidedLayout;
+    private bool _hasObservedViewState;
+
+    private enum RightListMode
+    {
+        None,
+        SearchResults,
+        Bookmarks,
+        NavigationOptions
+    }
 
     private static readonly (ActionId ActionId, string Meaning)[] MovementEnderOptions =
     [
@@ -69,8 +86,9 @@ public class Manager
         _navigator.SearchUiVisibilityChanged += OnGlobalUiVisibilityChanged;
         _navigator.FiltersHaveChanged += OnFiltersHaveChanged;
         _keyboardMapService.ActiveMapChanged += OnKeyboardMapChanged;
-
-        UpdateList();
+        // MainViewModel subscribes to ListChanged after constructing Manager.
+        // Its first InterfaceUpdate (when the view loads) performs the initial
+        // population so that the initial notification is not lost.
     }
 
     // =========================================================
@@ -109,10 +127,47 @@ public class Manager
     // MAIN LIST UPDATE
     // =========================================================
 
+    /// <summary>
+    /// Groups synchronous parser/navigator events belonging to one user input.
+    /// Their individual refresh requests are collapsed into one rebuild at the
+    /// end of the operation.
+    /// </summary>
+    public void BeginUpdateBatch() => _updateBatchDepth++;
+
+    public void EndUpdateBatch()
+    {
+        if (_updateBatchDepth <= 0)
+            throw new InvalidOperationException("No list-update batch is active.");
+
+        _updateBatchDepth--;
+        if (_updateBatchDepth == 0 && _updatePending)
+        {
+            _updatePending = false;
+            RebuildLists();
+        }
+    }
+
     public void UpdateList()
     {
+        if (_updateBatchDepth > 0)
+        {
+            _updatePending = true;
+            return;
+        }
+
+        RebuildLists();
+    }
+
+    private void RebuildLists()
+    {
         State currentState = _linguist.getState();
-        List<object?> newItems = new();
+        bool viewStateChanged =
+            !_hasObservedViewState ||
+            currentState != _lastObservedState ||
+            _isGuidedLayout != _lastObservedGuidedLayout;
+        _lastObservedState = currentState;
+        _lastObservedGuidedLayout = _isGuidedLayout;
+        _hasObservedViewState = true;
 
         // Match WPF: Guided search displays results as soon as they are
         // available, while Classic search displays them after entering Choice.
@@ -123,30 +178,89 @@ public class Manager
             _linguist.SearchResultsAvailable &&
             (_isGuidedLayout || currentState == State.Choice);
 
+        bool rightItemsChanged = false;
+        int rightItemCount;
+
         if (showSearchResults)
         {
-            foreach (Verse verse in _navigator.LocatedVerses())
-                newItems.Add(verse);
+            // LocatedVerses returns the current filtered list. Its identity only
+            // changes when a search/filter creates a different result sequence;
+            // selection movement mutates Verse.Selected on the existing rows.
+            // This avoids walking and copying tens of thousands of results for
+            // ordinary parser updates or j/k movement.
+            List<Verse> results = _navigator.LocatedVerses();
+            if (_lastRightListMode != RightListMode.SearchResults ||
+                !ReferenceEquals(results, _lastSearchResultsSource))
+            {
+                Items = new ObservableCollection<object?>(results.Cast<object?>());
+                rightItemsChanged = true;
+            }
+
+            _lastRightListMode = RightListMode.SearchResults;
+            _lastSearchResultsSource = results;
+            rightItemCount = results.Count;
         }
         else if (!_searchUiRequestedVisible && _marksVisible)
         {
-            foreach (var pair in _navigator.BookMarks().OrderBy(pair => pair.Key))
+            int bookmarkVersion = _navigator.BookmarkVersion;
+            int translationNumber = _database.TranslationNumber();
+            bool translationChanged =
+                _lastRightListMode == RightListMode.Bookmarks &&
+                _lastBookmarkTranslationNumber != translationNumber;
+            if (_lastRightListMode != RightListMode.Bookmarks ||
+                _lastBookmarkVersion != bookmarkVersion ||
+                translationChanged)
             {
-                newItems.Add(new MarkEntry
+                List<object?> newItems = new();
+                foreach (var pair in _navigator.BookMarks().OrderBy(pair => pair.Key))
                 {
-                    KeyCode = pair.Key,
-                    BookId = pair.Value.BookId,
-                    Chapter = pair.Value.Chapter,
-                    VerseNumber = pair.Value.VerseNumber
-                });
+                    newItems.Add(new MarkEntry
+                    {
+                        KeyCode = pair.Key,
+                        BookId = pair.Value.BookId,
+                        Chapter = pair.Value.Chapter,
+                        VerseNumber = pair.Value.VerseNumber
+                    });
+                }
+
+                // MarkEntry.VerseText is a computed display property rather
+                // than an observable one. Force a new source after translation
+                // changes so the visible book names are refreshed as well.
+                if (translationChanged)
+                {
+                    Items = new ObservableCollection<object?>(newItems);
+                    rightItemsChanged = true;
+                }
+                else
+                {
+                    Items = ReplaceItemsIfDifferent(Items, newItems, out rightItemsChanged);
+                }
             }
+
+            _lastRightListMode = RightListMode.Bookmarks;
+            _lastSearchResultsSource = null;
+            _lastBookmarkVersion = bookmarkVersion;
+            _lastBookmarkTranslationNumber = translationNumber;
+            rightItemCount = Items.Count;
         }
         else if (!_searchUiRequestedVisible && !_marksVisible && _optionsVisible)
         {
+            List<object?> newItems = new();
             UpdateNavigationOptions(newItems, currentState);
+            Items = ReplaceItemsIfDifferent(Items, newItems, out rightItemsChanged);
+            _lastRightListMode = RightListMode.NavigationOptions;
+            _lastSearchResultsSource = null;
+            rightItemCount = Items.Count;
         }
+        else
+        {
+            if (_lastRightListMode != RightListMode.None || Items.Count > 0)
+                Items = ReplaceItemsIfDifferent(Items, Array.Empty<object?>(), out rightItemsChanged);
 
-        Items = new ObservableCollection<object?>(newItems);
+            _lastRightListMode = RightListMode.None;
+            _lastSearchResultsSource = null;
+            rightItemCount = Items.Count;
+        }
 
         // Match the WPF behaviour: the right-hand container can remain visible
         // for an active marks view or an enabled navigation-options mode even
@@ -158,17 +272,24 @@ public class Manager
              _linguist.BookAliasSuggestionPrefix() != null ||
              _linguist.AliasSuggestionPrefix() != null);
 
-        Visibility =
+        bool newVisibility =
             _globalUiVisible &&
-            (showSearchResults && newItems.Count > 0 ||
+            (showSearchResults && rightItemCount > 0 ||
              (!_searchUiRequestedVisible && _marksVisible) ||
              showNavigationOptions);
+        bool rightVisibilityChanged = Visibility != newVisibility;
+        Visibility = newVisibility;
 
-        UpdateBottomList(currentState);
-        ListChanged?.Invoke();
+        bool bottomChanged = UpdateBottomList(currentState);
+        // The ViewModel also uses this signal for state-dependent Guided/Classic
+        // presentation and for the one-time scroll when Guided results enter
+        // Choice. Those transitions matter even when the underlying collection
+        // and its visibility can be reused unchanged.
+        if (rightItemsChanged || rightVisibilityChanged || bottomChanged || viewStateChanged)
+            ListChanged?.Invoke();
     }
 
-    private void UpdateBottomList(State currentState)
+    private bool UpdateBottomList(State currentState)
     {
         List<object?> newItems = new();
 
@@ -201,8 +322,67 @@ public class Manager
             }
         }
 
-        BottomItems = new ObservableCollection<object?>(newItems);
-        BottomVisibility = newItems.Count > 0;
+        BottomItems = ReplaceItemsIfDifferent(BottomItems, newItems, out bool itemsChanged);
+        bool newVisibility = newItems.Count > 0;
+        bool visibilityChanged = BottomVisibility != newVisibility;
+        BottomVisibility = newVisibility;
+        return itemsChanged || visibilityChanged;
+    }
+
+    private static ObservableCollection<object?> ReplaceItemsIfDifferent(
+        ObservableCollection<object?> current,
+        IReadOnlyList<object?> replacement,
+        out bool changed)
+    {
+        if (current.Count == replacement.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < replacement.Count; i++)
+            {
+                if (!ItemsEquivalent(current[i], replacement[i]))
+                {
+                    same = false;
+                    break;
+                }
+            }
+
+            if (same)
+            {
+                changed = false;
+                return current;
+            }
+        }
+
+        // Replace only on a real content change. The view receives one source
+        // replacement rather than a stream of per-row collection mutations.
+        changed = true;
+        return new ObservableCollection<object?>(replacement);
+    }
+
+    private static bool ItemsEquivalent(object? left, object? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left == null || right == null || left.GetType() != right.GetType())
+            return false;
+
+        return (left, right) switch
+        {
+            (string a, string b) => string.Equals(a, b, StringComparison.Ordinal),
+            (BookNameEntry a, BookNameEntry b) =>
+                a.BookId == b.BookId && a.BookAlias == b.BookAlias && a.ProperBookName == b.ProperBookName,
+            (MarkEntry a, MarkEntry b) =>
+                a.KeyCode == b.KeyCode && a.BookId == b.BookId &&
+                a.Chapter == b.Chapter && a.VerseNumber == b.VerseNumber,
+            (QuantifierEntry a, QuantifierEntry b) =>
+                a.ActionId.Equals(b.ActionId) && a.Shortcut == b.Shortcut &&
+                a.Quantity == b.Quantity && a.IsFastQuantifier == b.IsFastQuantifier,
+            (MovementEnderEntry a, MovementEnderEntry b) =>
+                a.ActionId.Equals(b.ActionId) && a.Shortcut == b.Shortcut && a.Meaning == b.Meaning,
+            (AliasSuggestion a, AliasSuggestion b) =>
+                a.Alias == b.Alias && a.VerseTitle == b.VerseTitle,
+            _ => Equals(left, right)
+        };
     }
 
     // =========================================================
