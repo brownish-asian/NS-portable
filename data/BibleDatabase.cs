@@ -705,40 +705,93 @@ public class BibleDatabase
         // Some imported translations are testament-only or otherwise partial.
         // If the requested book is absent, resolve to the nearest book that is
         // actually present; ties prefer the lower canonical book ID.
-        int resolvedBookId = bookId;
-        if (!_bookIds!.Contains(resolvedBookId))
-        {
-            resolvedBookId = _bookIds
-                .OrderBy(candidate => Math.Abs((long)candidate - bookId))
-                .ThenBy(candidate => candidate)
-                .FirstOrDefault();
-        }
+        int resolvedBookId = FindClosestBookId(bookId);
 
         if (resolvedBookId == 0)
             throw new InvalidOperationException("The active translation contains no books.");
 
-        ChapterInfo? closestChapter = null;
-        long closestChapterDistance = long.MaxValue;
-
-        foreach (ChapterInfo candidate in _chapterCatalog!)
+        // The catalogue is ordered by (BookId, Chapter). Find the insertion
+        // point for this destination, then compare only the adjacent chapters
+        // belonging to the resolved book. A full-catalogue scan is unnecessary.
+        int low = 0;
+        int high = _chapterCatalog!.Count;
+        while (low < high)
         {
-            if (candidate.BookId != resolvedBookId)
-                continue;
+            int middle = low + ((high - low) / 2);
+            ChapterInfo candidate = _chapterCatalog[middle];
 
-            long distance = Math.Abs((long)candidate.Chapter - requestedChapter);
-            if (distance < closestChapterDistance ||
-                (distance == closestChapterDistance &&
-                 (closestChapter == null || candidate.Chapter < closestChapter.Chapter)))
+            if (candidate.BookId < resolvedBookId ||
+                (candidate.BookId == resolvedBookId && candidate.Chapter < requestedChapter))
             {
-                closestChapter = candidate;
-                closestChapterDistance = distance;
+                low = middle + 1;
             }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        ChapterInfo? lowerChapter = low > 0 &&
+            _chapterCatalog[low - 1].BookId == resolvedBookId
+                ? _chapterCatalog[low - 1]
+                : null;
+        ChapterInfo? upperChapter = low < _chapterCatalog.Count &&
+            _chapterCatalog[low].BookId == resolvedBookId
+                ? _chapterCatalog[low]
+                : null;
+
+        ChapterInfo? closestChapter;
+        if (lowerChapter is null)
+        {
+            closestChapter = upperChapter;
+        }
+        else if (upperChapter is null)
+        {
+            closestChapter = lowerChapter;
+        }
+        else
+        {
+            long lowerDistance = Math.Abs((long)lowerChapter.Chapter - requestedChapter);
+            long upperDistance = Math.Abs((long)upperChapter.Chapter - requestedChapter);
+            // Preserve the existing tie-break: the earlier chapter wins.
+            closestChapter = lowerDistance <= upperDistance ? lowerChapter : upperChapter;
         }
 
         if (closestChapter == null)
             throw new InvalidOperationException("The active translation contains no navigable chapters.");
 
         return FindClosestVerseInChapter(closestChapter, requestedVerse);
+    }
+
+    private int FindClosestBookId(int requestedBookId)
+    {
+        IReadOnlyList<int> books = _bookIds!;
+        if (books.Count == 0)
+            return 0;
+
+        int low = 0;
+        int high = books.Count;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (books[middle] < requestedBookId)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        if (low == 0)
+            return books[0];
+        if (low == books.Count)
+            return books[books.Count - 1];
+
+        int lowerBook = books[low - 1];
+        int upperBook = books[low];
+        long lowerDistance = Math.Abs((long)lowerBook - requestedBookId);
+        long upperDistance = Math.Abs((long)upperBook - requestedBookId);
+
+        // The original ordering preferred the lower canonical ID on ties.
+        return lowerDistance <= upperDistance ? lowerBook : upperBook;
     }
 
     /// <summary>Resolves a verse number within a chapter that is present.</summary>
@@ -761,21 +814,39 @@ public class BibleDatabase
         int requestedVerse)
     {
         int start = checked((int)chapter.FirstVerseIndex);
-        int bestOrdinal = start;
-        long bestDistance = long.MaxValue;
+        int low = 0;
+        int high = chapter.VerseCount;
 
-        for (int i = 0; i < chapter.VerseCount; i++)
+        while (low < high)
         {
-            int ordinal = start + i;
-            int candidateVerse = _verseLocations![ordinal].VerseNumber;
-            long distance = Math.Abs((long)candidateVerse - requestedVerse);
+            int middle = low + ((high - low) / 2);
+            int candidateVerse = _verseLocations![start + middle].VerseNumber;
+            if (candidateVerse < requestedVerse)
+                low = middle + 1;
+            else
+                high = middle;
+        }
 
-            if (distance < bestDistance ||
-                (distance == bestDistance && candidateVerse < requestedVerse))
-            {
-                bestOrdinal = ordinal;
-                bestDistance = distance;
-            }
+        int bestOrdinal;
+        if (low == 0)
+        {
+            bestOrdinal = start;
+        }
+        else if (low == chapter.VerseCount)
+        {
+            bestOrdinal = start + chapter.VerseCount - 1;
+        }
+        else
+        {
+            int lowerOrdinal = start + low - 1;
+            int upperOrdinal = start + low;
+            int lowerVerse = _verseLocations![lowerOrdinal].VerseNumber;
+            int upperVerse = _verseLocations[upperOrdinal].VerseNumber;
+            long lowerDistance = Math.Abs((long)lowerVerse - requestedVerse);
+            long upperDistance = Math.Abs((long)upperVerse - requestedVerse);
+
+            // Preserve the existing tie-break: the lower verse wins.
+            bestOrdinal = lowerDistance <= upperDistance ? lowerOrdinal : upperOrdinal;
         }
 
         VerseKey location = _verseLocations![bestOrdinal];

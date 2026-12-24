@@ -22,6 +22,7 @@ public sealed class CustomDesignRenderer : IDisposable
 {
     private readonly Canvas _canvas;
     private readonly Dictionary<string, Control> _rendered = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<Control> _renderedRoots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, Bitmap> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private IBrush? _profileAccent, _profileForeground, _profileBackground, _profileBorder;
     private bool _disposed;
@@ -35,7 +36,8 @@ public sealed class CustomDesignRenderer : IDisposable
     {
         while (candidate is not null)
         {
-            if (_rendered.Values.Any(root => ReferenceEquals(root, candidate))) return true;
+            if (candidate is Control control && _renderedRoots.Contains(control))
+                return true;
             candidate = candidate.GetVisualParent();
         }
         return false;
@@ -55,6 +57,7 @@ public sealed class CustomDesignRenderer : IDisposable
         foreach (Control previous in _rendered.Values)
             _canvas.Children.Remove(previous);
         _rendered.Clear();
+        _renderedRoots.Clear();
         foreach (Bitmap cached in _imageCache.Values) cached.Dispose();
         _imageCache.Clear();
 
@@ -71,7 +74,13 @@ public sealed class CustomDesignRenderer : IDisposable
                 visual.ZIndex = design.ZIndex;
                 visual.UseLayoutRounding = true;
                 _canvas.Children.Add(visual);
+
+                // Match the dictionary's last-entry-wins behaviour for
+                // duplicate names, including hit-test membership.
+                if (_rendered.TryGetValue(design.Name, out Control? previous))
+                    _renderedRoots.Remove(previous);
                 _rendered[design.Name] = visual;
+                _renderedRoots.Add(visual);
             }
             catch (Exception ex)
             {
@@ -302,6 +311,7 @@ public sealed class CustomDesignRenderer : IDisposable
         _disposed = true;
         foreach (Control visual in _rendered.Values) _canvas.Children.Remove(visual);
         _rendered.Clear();
+        _renderedRoots.Clear();
         foreach (Bitmap image in _imageCache.Values) image.Dispose();
         _imageCache.Clear();
     }

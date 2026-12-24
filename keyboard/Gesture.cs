@@ -27,25 +27,30 @@ public readonly record struct Gesture
         Modifiers = modifiers;
     }
 
+    private Gesture(Key key, KeyModifiers modifiers, bool validated)
+    {
+        // Used only after TryCreate has checked the key and modifier mask.
+        Key = key;
+        Modifiers = modifiers;
+    }
+
     public bool HasModifier(KeyModifiers modifier) => Modifiers.HasFlag(modifier);
 
     public static bool TryCreate(Key key, KeyModifiers modifiers, out Gesture gesture)
     {
-        try
-        {
-            gesture = new Gesture(key, modifiers);
-            return true;
-        }
-        catch (ArgumentOutOfRangeException)
+        if (!IsUsableKey(key) || (modifiers & ~SupportedModifiers) != 0)
         {
             gesture = default;
             return false;
         }
+
+        gesture = new Gesture(key, modifiers, validated: true);
+        return true;
     }
 
     internal static bool IsUsableKey(Key key)
     {
-        if (!Enum.IsDefined(typeof(Key), key) || key == Key.None)
+        if (!Enum.IsDefined(key) || key == Key.None)
             return false;
 
         return key is not (

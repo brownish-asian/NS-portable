@@ -31,6 +31,24 @@ public partial class MainViewModel : ViewModelBase
     private const double MinVerseFontSize = 30;
     private const double MaxManualVerseFontSize = 150;
     private const double VerseFontSizeStep = 2;
+    private const int VerseMeasurementCacheCapacity = 48;
+    private const long BackgroundBitmapCacheBudgetBytes = 32L * 1024 * 1024;
+
+    private readonly record struct VerseMeasurementKey(
+        string Text,
+        double Width,
+        double Height,
+        string CultureName);
+
+    private sealed record VerseMeasurementEntry(VerseMeasurementKey Key, double FontSize);
+
+    private sealed record BackgroundCacheEntry(string Key, Bitmap Bitmap, long EstimatedBytes);
+
+    private readonly record struct GuidedVersePositionKey(
+        int BookId,
+        int Chapter,
+        int VerseNumber,
+        int TranslationNumber);
 
     private static readonly Typeface VerseTypeface =
         new("Arial", FontStyle.Normal, FontWeight.Bold);
@@ -71,7 +89,20 @@ public partial class MainViewModel : ViewModelBase
         "dbw59.jpg"
     ];
 
-    private readonly Dictionary<string, Bitmap> _backgroundCache = new();
+    // The active background is pinned. Other decoded backgrounds are retained
+    // only while the estimated decoded-memory budget allows it.
+    private readonly Dictionary<string, LinkedListNode<BackgroundCacheEntry>> _backgroundCache = new();
+    private readonly LinkedList<BackgroundCacheEntry> _backgroundCacheLru = new();
+    private long _backgroundCacheBytes;
+    private string? _activeBackgroundCacheKey;
+
+    // A small bounded cache stores exact binary-search fit results. The text
+    // and layout dimensions remain part of the key, so a hit is never an
+    // approximation and cannot cause a verse to clip at another size.
+    private readonly Dictionary<VerseMeasurementKey, LinkedListNode<VerseMeasurementEntry>> _verseMeasurementCache = new();
+    private readonly LinkedList<VerseMeasurementEntry> _verseMeasurementLru = new();
+
+    private readonly Dictionary<(ActionId ActionId, Context Context), string> _shortcutLabelCache = new();
     private readonly SettingsGuy _settingsGuy;
     private readonly AppSettings _appSettings;
     private const int InstantSearchDebounceMilliseconds = 220;
@@ -87,9 +118,12 @@ public partial class MainViewModel : ViewModelBase
     private int _backgroundIndex = Array.IndexOf(BackgroundAssetNames, "dbw59.jpg");
     private bool _optionsVisible = true;
 
-    private double lastMeasuredVerseWidth;
-    private double lastMeasuredVerseHeight;
-    private string lastMeasuredVerseText = "";
+    private Verse? _lastDisplayedVerse;
+    private int _lastDisplayedTranslationNumber = int.MinValue;
+    private bool _verseAliasNeedsRefresh = true;
+    private GuidedVersePositionKey? _lastGuidedVersePosition;
+    private VerseMeasurementKey? _lastAppliedVerseMeasurementKey;
+    private State? _lastSemicolonCommandState;
 
     private readonly InputHandler _inputHandler;
     private readonly BibleDatabase _database;
@@ -142,6 +176,7 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(BufferBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
+    [NotifyPropertyChangedFor(nameof(SemicolonCommandIsVisible))]
     private bool _isClassicLayout = false;
 
     public bool IsGuidedLayout => !IsClassicLayout;
@@ -339,6 +374,7 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(AliasBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchPanelIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedSearchSurfaceIsVisible))]
+    [NotifyPropertyChangedFor(nameof(SemicolonCommandIsVisible))]
     private bool _globalUiVisible = true;
 
     [ObservableProperty]
@@ -627,6 +663,7 @@ public partial class MainViewModel : ViewModelBase
             throw;
         }
 
+        _verseAliasNeedsRefresh = true;
         InterfaceUpdate();
     }
 
@@ -647,6 +684,7 @@ public partial class MainViewModel : ViewModelBase
             throw;
         }
 
+        _verseAliasNeedsRefresh = true;
         InterfaceUpdate();
     }
 
@@ -711,7 +749,7 @@ public partial class MainViewModel : ViewModelBase
         // Resolve every key in the parser's effective context. MainApplication
         // bindings retain priority, including while Search owns input; only an
         // unbound gesture is converted to ordinary text by InputHandler.
-        KeyboardContext context = new(_linguist.GetKeyboardContext());
+        KeyboardContext context = KeyboardContext.FromTrustedContext(_linguist.GetKeyboardContext());
         ResolutionResult resolution = _keyboardResolver.Resolve(
             e,
             context,
@@ -1028,10 +1066,29 @@ public partial class MainViewModel : ViewModelBase
     private void InterfaceUpdate(bool commandWasProcessedByNavigator = false)
     {
         Verse currentVerse = _navigator.CurrentVerse;
-        TitleText = currentVerse.ToString();
-        AliasText = _navigator.AliasForCurrentVerse();
-        VerseText = currentVerse.Text;
-        TranslationText = _database.TranslationName().ToUpper();
+        int translationNumber = _database.TranslationNumber();
+        bool displayedVerseChanged = !ReferenceEquals(currentVerse, _lastDisplayedVerse) ||
+            translationNumber != _lastDisplayedTranslationNumber;
+
+        if (displayedVerseChanged)
+        {
+            // Verse data is immutable. Incomplete parser input can trigger an
+            // InterfaceUpdate without changing the current verse, so do not
+            // rebuild the title, text or translation label on those updates.
+            TitleText = currentVerse.ToString();
+            VerseText = currentVerse.Text;
+            TranslationText = _database.TranslationName().ToUpper();
+            _lastDisplayedVerse = currentVerse;
+            _lastDisplayedTranslationNumber = translationNumber;
+            _verseAliasNeedsRefresh = true;
+        }
+
+        if (_verseAliasNeedsRefresh)
+        {
+            AliasText = _navigator.AliasForCurrentVerse();
+            _verseAliasNeedsRefresh = false;
+        }
+
         ModeText = _linguist.ModeString();
         BufferText = _linguist.CurrentCommandInfo();
 
@@ -1072,7 +1129,7 @@ public partial class MainViewModel : ViewModelBase
         RightListIsVisible = _manager.Visibility;
         BottomList = _manager.BottomItems;
         BottomListIsVisible = _manager.BottomVisibility;
-        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
+        RefreshSemicolonCommandNotification(currentState);
         UpdateGuidedSearchDisplay(BufferText, currentState);
         UpdateSearchVisualState();
 
@@ -1201,14 +1258,14 @@ public partial class MainViewModel : ViewModelBase
             string assetName = choice["builtin:".Length..];
             int index = FindBackgroundIndex(assetName);
             assetName = BackgroundAssetNames[index];
-            if (!_backgroundCache.TryGetValue(assetName, out Bitmap? bitmap))
+            string cacheKey = "builtin:" + assetName;
+            Bitmap bitmap = GetOrLoadBackgroundBitmap(cacheKey, () =>
             {
                 Uri assetUri = new($"avares://navigationshurely/Assets/{assetName}");
                 using var stream = AssetLoader.Open(assetUri);
-                bitmap = new Bitmap(stream);
-                _backgroundCache.Add(assetName, bitmap);
-            }
-            BackgroundImage = bitmap;
+                return new Bitmap(stream);
+            });
+            ActivateBackground(cacheKey, bitmap);
             _backgroundIndex = index;
             profile.BackgroundImagePath = "builtin:" + assetName;
         }
@@ -1220,17 +1277,72 @@ public partial class MainViewModel : ViewModelBase
             if (!ImageAssetStore.IsImageFile(fullPath))
                 throw new InvalidDataException("The selected profile background is not a supported image file.");
 
-            if (!_backgroundCache.TryGetValue(fullPath, out Bitmap? bitmap))
-            {
-                bitmap = new Bitmap(fullPath);
-                _backgroundCache.Add(fullPath, bitmap);
-            }
-            BackgroundImage = bitmap;
+            Bitmap bitmap = GetOrLoadBackgroundBitmap(fullPath, () => new Bitmap(fullPath));
+            ActivateBackground(fullPath, bitmap);
             profile.BackgroundImagePath = fullPath;
         }
 
         if (persist)
             _profileManager.Save();
+    }
+
+    private Bitmap GetOrLoadBackgroundBitmap(string key, Func<Bitmap> load)
+    {
+        if (_backgroundCache.TryGetValue(key, out LinkedListNode<BackgroundCacheEntry>? existing))
+        {
+            _backgroundCacheLru.Remove(existing);
+            _backgroundCacheLru.AddFirst(existing);
+            return existing.Value.Bitmap;
+        }
+
+        Bitmap bitmap = load();
+        long estimatedBytes = Math.Max(
+            1L,
+            (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4L);
+        var entry = new BackgroundCacheEntry(key, bitmap, estimatedBytes);
+        LinkedListNode<BackgroundCacheEntry> node = _backgroundCacheLru.AddFirst(entry);
+        _backgroundCache.Add(key, node);
+        _backgroundCacheBytes += estimatedBytes;
+        return bitmap;
+    }
+
+    private void ActivateBackground(string key, Bitmap bitmap)
+    {
+        // Change the bound source before making any old cache entry eligible
+        // for eviction. The active bitmap is always pinned, even when it alone
+        // exceeds the cache budget.
+        BackgroundImage = bitmap;
+        _activeBackgroundCacheKey = key;
+
+        if (_backgroundCache.TryGetValue(key, out LinkedListNode<BackgroundCacheEntry>? node))
+        {
+            _backgroundCacheLru.Remove(node);
+            _backgroundCacheLru.AddFirst(node);
+        }
+
+        TrimBackgroundBitmapCache();
+    }
+
+    private void TrimBackgroundBitmapCache()
+    {
+        LinkedListNode<BackgroundCacheEntry>? candidate = _backgroundCacheLru.Last;
+        while (_backgroundCacheBytes > BackgroundBitmapCacheBudgetBytes && candidate is not null)
+        {
+            LinkedListNode<BackgroundCacheEntry>? previous = candidate.Previous;
+            BackgroundCacheEntry entry = candidate.Value;
+
+            if (!string.Equals(entry.Key, _activeBackgroundCacheKey, StringComparison.Ordinal))
+            {
+                _backgroundCacheLru.Remove(candidate);
+                _backgroundCache.Remove(entry.Key);
+                _backgroundCacheBytes -= entry.EstimatedBytes;
+                // Background priority lets the binding/render pipeline finish
+                // using the previous source before its native bitmap is freed.
+                Dispatcher.UIThread.Post(entry.Bitmap.Dispose, DispatcherPriority.Background);
+            }
+
+            candidate = previous;
+        }
     }
 
     /// <summary>Called by the terminal's design-image command after it imports or selects a background.</summary>
@@ -1505,11 +1617,13 @@ public partial class MainViewModel : ViewModelBase
         _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
         _keyboardMapService.ActiveMapChanged -= OnKeyboardMapChanged;
         _keyboardCommandService.Dispose();
-        foreach (Bitmap bitmap in _backgroundCache.Values)
-            bitmap.Dispose();
-
-        _backgroundCache.Clear();
         BackgroundImage = null;
+        foreach (BackgroundCacheEntry entry in _backgroundCacheLru)
+            entry.Bitmap.Dispose();
+        _backgroundCache.Clear();
+        _backgroundCacheLru.Clear();
+        _backgroundCacheBytes = 0;
+        _activeBackgroundCacheKey = null;
     }
 
     private void UpdateSearchHintsAndPromptVisibility()
@@ -1522,10 +1636,6 @@ public partial class MainViewModel : ViewModelBase
             GlobalUiVisible && SearchUiRequestedVisible &&
             !string.IsNullOrWhiteSpace(SearchSummaryText);
         HintsAreVisible = GlobalUiVisible;
-        OnPropertyChanged(nameof(GuidedHudIsVisible));
-        OnPropertyChanged(nameof(ClassicUiIsVisible));
-        OnPropertyChanged(nameof(GuidedSearchPanelIsVisible));
-        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
 
         UpdateKeyboardInstructionText();
     }
@@ -1534,6 +1644,7 @@ public partial class MainViewModel : ViewModelBase
     {
         // Manager listens to the same event and rebuilds the suggestion lists.
         // Refresh the separately rendered instruction labels here.
+        _shortcutLabelCache.Clear();
         UpdateKeyboardInstructionText();
     }
 
@@ -1588,16 +1699,30 @@ public partial class MainViewModel : ViewModelBase
             : $"Press [{submitShortcut}] to refresh search";
     }
 
-    private string GetShortcutLabel(ActionId actionId, params Context[] contexts)
+    private string GetShortcutLabel(ActionId actionId, Context context)
     {
-        string[] shortcuts = contexts
-            .SelectMany(context => _keyboardMapService.GetEffectiveGestures(actionId, context))
-            .Distinct()
-            .OrderBy(GestureParser.Format, StringComparer.Ordinal)
-            .Select(GestureParser.FormatForDisplay)
-            .ToArray();
+        var key = (actionId, context);
+        if (_shortcutLabelCache.TryGetValue(key, out string? cachedLabel))
+            return cachedLabel;
 
-        return string.Join(" / ", shortcuts);
+        // Map.GetEffectiveGestures already removes duplicates and sorts by the
+        // canonical gesture format. Do not repeat that LINQ pipeline here.
+        IReadOnlyList<Gesture> gestures = _keyboardMapService.GetEffectiveGestures(actionId, context);
+        string label;
+        if (gestures.Count == 0)
+        {
+            label = string.Empty;
+        }
+        else
+        {
+            string[] shortcuts = new string[gestures.Count];
+            for (int i = 0; i < gestures.Count; i++)
+                shortcuts[i] = GestureParser.FormatForDisplay(gestures[i]);
+            label = string.Join(" / ", shortcuts);
+        }
+
+        _shortcutLabelCache.Add(key, label);
+        return label;
     }
 
     private void OnSearchResultsDisplayed(State state)
@@ -1697,7 +1822,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void UpdateGuidedInterface(string commandInfo, State currentState)
     {
-        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
+        RefreshSemicolonCommandNotification(currentState);
         if (!IsGuidedLayout)
             return;
 
@@ -1755,6 +1880,15 @@ public partial class MainViewModel : ViewModelBase
 
         Verse currentVerse = _navigator.CurrentVerse;
         int translationNumber = _database.TranslationNumber();
+        var positionKey = new GuidedVersePositionKey(
+            currentVerse.BookId,
+            currentVerse.Chapter,
+            currentVerse.VerseNumber,
+            translationNumber);
+
+        if (_lastGuidedVersePosition == positionKey)
+            return;
+
         string[] bookCodes = GetGuidedBookCodes(translationNumber);
 
         if (currentVerse.BookId <= 0 || currentVerse.BookId > bookCodes.Length)
@@ -1763,6 +1897,19 @@ public partial class MainViewModel : ViewModelBase
         GuidedBookText = bookCodes[currentVerse.BookId - 1];
         GuidedChapterText = currentVerse.Chapter.ToString(CultureInfo.InvariantCulture);
         GuidedVerseText = currentVerse.VerseNumber.ToString(CultureInfo.InvariantCulture);
+        _lastGuidedVersePosition = positionKey;
+    }
+
+    private void RefreshSemicolonCommandNotification(State currentState)
+    {
+        // The parser state is not an observable property. Notify only when
+        // that state changes; layout/global-visibility dependencies are
+        // already raised by their generated property setters.
+        if (_lastSemicolonCommandState == currentState)
+            return;
+
+        _lastSemicolonCommandState = currentState;
+        OnPropertyChanged(nameof(SemicolonCommandIsVisible));
     }
 
     private readonly Dictionary<int, string[]> _guidedBookCodes = new();
@@ -1974,47 +2121,95 @@ public partial class MainViewModel : ViewModelBase
         if (VerseWidth <= 0 || VerseHeight <= 0)
             return;
 
-        if (!force &&
-            VerseText == lastMeasuredVerseText &&
-            VerseWidth == lastMeasuredVerseWidth &&
-            VerseHeight == lastMeasuredVerseHeight)
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        var cacheKey = new VerseMeasurementKey(
+            VerseText,
+            VerseWidth,
+            VerseHeight,
+            culture.Name);
+
+        if (!force && _lastAppliedVerseMeasurementKey == cacheKey)
+            return;
+
+        double fittedFontSize;
+        if (force || !TryGetCachedVerseFontSize(cacheKey, out fittedFontSize))
         {
+            double low = MinVerseFontSize;
+            double high = MaxVerseFontSize;
+
+            while (high - low > 1)
+            {
+                double middle = (low + high) / 2;
+
+                // Keep the original exact fit test; no estimated line counts
+                // or approximate width calculations are used.
+                var formatted = new FormattedText(
+                    VerseText,
+                    culture,
+                    FlowDirection.LeftToRight,
+                    VerseTypeface,
+                    middle,
+                    Brushes.White)
+                {
+                    MaxTextWidth = VerseWidth
+                };
+
+                if (formatted.Height <= VerseHeight)
+                    low = middle;
+                else
+                    high = middle;
+            }
+
+            fittedFontSize = low;
+            AddCachedVerseFontSize(cacheKey, fittedFontSize);
+        }
+        // The cache stores the unadjusted fit. Applying the current manual
+        // adjustment here keeps the same result as a fresh measurement.
+
+        // Assign to the generated PascalCase property ONCE -> updates UI cleanly.
+        VerseSize = Math.Clamp(
+            fittedFontSize + VerseFontSizeAdjustment,
+            MinVerseFontSize,
+            MaxManualVerseFontSize);
+        _lastAppliedVerseMeasurementKey = cacheKey;
+    }
+
+    private bool TryGetCachedVerseFontSize(VerseMeasurementKey key, out double fontSize)
+    {
+        if (!_verseMeasurementCache.TryGetValue(key, out LinkedListNode<VerseMeasurementEntry>? node))
+        {
+            fontSize = 0;
+            return false;
+        }
+
+        _verseMeasurementLru.Remove(node);
+        _verseMeasurementLru.AddFirst(node);
+        fontSize = node.Value.FontSize;
+        return true;
+    }
+
+    private void AddCachedVerseFontSize(VerseMeasurementKey key, double fontSize)
+    {
+        if (_verseMeasurementCache.TryGetValue(key, out LinkedListNode<VerseMeasurementEntry>? existing))
+        {
+            existing.Value = new VerseMeasurementEntry(key, fontSize);
+            _verseMeasurementLru.Remove(existing);
+            _verseMeasurementLru.AddFirst(existing);
             return;
         }
 
-        double low = MinVerseFontSize;
-        double high = MaxVerseFontSize;
+        LinkedListNode<VerseMeasurementEntry> node =
+            _verseMeasurementLru.AddFirst(new VerseMeasurementEntry(key, fontSize));
+        _verseMeasurementCache.Add(key, node);
 
-        while (high - low > 1)
-        {
-            double middle = (low + high) / 2;
+        if (_verseMeasurementCache.Count <= VerseMeasurementCacheCapacity)
+            return;
 
-            // Measure wrapped text height in memory without touching the UI control
-            var formatted = new FormattedText(
-                VerseText,
-                CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                VerseTypeface,
-                middle,
-                Brushes.White)
-            {
-                MaxTextWidth = VerseWidth
-            };
+        LinkedListNode<VerseMeasurementEntry>? leastRecentlyUsed = _verseMeasurementLru.Last;
+        if (leastRecentlyUsed is null)
+            return;
 
-            if (formatted.Height <= VerseHeight)
-                low = middle;
-            else
-                high = middle;
-        }
-
-        // Assign to the generated PascalCase property ONCE -> updates UI cleanly
-        VerseSize = Math.Clamp(
-            low + VerseFontSizeAdjustment,
-            MinVerseFontSize,
-            MaxManualVerseFontSize);
-
-        lastMeasuredVerseText = VerseText;
-        lastMeasuredVerseWidth = VerseWidth;
-        lastMeasuredVerseHeight = VerseHeight;
+        _verseMeasurementLru.RemoveLast();
+        _verseMeasurementCache.Remove(leastRecentlyUsed.Value.Key);
     }
 }

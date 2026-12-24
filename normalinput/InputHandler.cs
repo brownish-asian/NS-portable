@@ -53,9 +53,9 @@ namespace navigationshurely.normalinput
     {
       int keyId = (int)key;
 
-      bool ctrl = modifiers.HasFlag(KeyModifiers.Control);
-      bool shift = modifiers.HasFlag(KeyModifiers.Shift);
-      bool alt = modifiers.HasFlag(KeyModifiers.Alt);
+      bool ctrl = (modifiers & KeyModifiers.Control) != 0;
+      bool shift = (modifiers & KeyModifiers.Shift) != 0;
+      bool alt = (modifiers & KeyModifiers.Alt) != 0;
 
       // CTRL combinations: reserved Unicode Private Use Area.
       if (ctrl)
@@ -73,7 +73,7 @@ namespace navigationshurely.normalinput
       }
 
       // Alt without Ctrl is currently unsupported.
-      if (alt || modifiers.HasFlag(KeyModifiers.Meta))
+      if (alt || (modifiers & KeyModifiers.Meta) != 0)
         return '\0';
 
       if (key == Key.Enter)
@@ -84,59 +84,77 @@ namespace navigationshurely.normalinput
       if (key == Key.Tab && shift)
         return InputKeyTokens.ShiftTab;
 
-      string k = key.ToString();
-
       // Letters: Shift XOR CapsLock determines capitalization.
-      if (k.Length == 1 && k[0] >= 'A' && k[0] <= 'Z')
+      char letter = key switch
+      {
+        Key.A => 'A', Key.B => 'B', Key.C => 'C', Key.D => 'D', Key.E => 'E',
+        Key.F => 'F', Key.G => 'G', Key.H => 'H', Key.I => 'I', Key.J => 'J',
+        Key.K => 'K', Key.L => 'L', Key.M => 'M', Key.N => 'N', Key.O => 'O',
+        Key.P => 'P', Key.Q => 'Q', Key.R => 'R', Key.S => 'S', Key.T => 'T',
+        Key.U => 'U', Key.V => 'V', Key.W => 'W', Key.X => 'X', Key.Y => 'Y',
+        Key.Z => 'Z',
+        _ => '\0'
+      };
+
+      if (letter != '\0')
       {
         bool uppercase = shift ^ capsLock;
-
-        return uppercase
-          ? k[0]
-          : char.ToLowerInvariant(k[0]);
+        return uppercase ? letter : (char)(letter + ('a' - 'A'));
       }
 
       // Number row.
-      string normal = "0123456789";
-      string shifted = ")!@#$%^&*(";
-
-      if (k.Length == 2 && k[0] == 'D' &&
-          k[1] >= '0' && k[1] <= '9')
+      char numberRowDigit = key switch
       {
-        int n = k[1] - '0';
+        Key.D0 => '0', Key.D1 => '1', Key.D2 => '2', Key.D3 => '3', Key.D4 => '4',
+        Key.D5 => '5', Key.D6 => '6', Key.D7 => '7', Key.D8 => '8', Key.D9 => '9',
+        _ => '\0'
+      };
 
-        return shift ? shifted[n] : normal[n];
+      if (numberRowDigit != '\0')
+      {
+        return shift
+          ? key switch
+          {
+            Key.D0 => ')', Key.D1 => '!', Key.D2 => '@', Key.D3 => '#', Key.D4 => '$',
+            Key.D5 => '%', Key.D6 => '^', Key.D7 => '&', Key.D8 => '*', Key.D9 => '(',
+            _ => numberRowDigit
+          }
+          : numberRowDigit;
       }
 
       // Numpad numbers.
-      if (k.Length == 7 && k.StartsWith("NumPad") &&
-          k[6] >= '0' && k[6] <= '9')
+      char numPadDigit = key switch
       {
-        return k[6];
-      }
+        Key.NumPad0 => '0', Key.NumPad1 => '1', Key.NumPad2 => '2', Key.NumPad3 => '3',
+        Key.NumPad4 => '4', Key.NumPad5 => '5', Key.NumPad6 => '6', Key.NumPad7 => '7',
+        Key.NumPad8 => '8', Key.NumPad9 => '9',
+        _ => '\0'
+      };
+      if (numPadDigit != '\0')
+        return numPadDigit;
 
       // Special characters.
-      return k switch
+      return key switch
       {
-        "Space" => ' ',
-        "Escape" => InputKeyTokens.Escape,
+        Key.Space => ' ',
+        Key.Escape => InputKeyTokens.Escape,
 
-        "OemTilde" => shift ? '~' : '`',
-        "OemMinus" => shift ? '_' : '-',
-        "OemPlus" => shift ? '+' : '=',
-        "OemOpenBrackets" => shift ? '{' : '[',
-        "OemCloseBrackets" => shift ? '}' : ']',
-        "OemPipe" => shift ? '|' : '\\',
-        "OemSemicolon" => shift ? ':' : ';',
-        "OemQuotes" => shift ? '"' : '\'',
-        "OemComma" => shift ? '<' : ',',
-        "OemPeriod" => shift ? '>' : '.',
-        "OemQuestion" => shift ? '?' : '/',
+        Key.OemTilde => shift ? '~' : '`',
+        Key.OemMinus => shift ? '_' : '-',
+        Key.OemPlus => shift ? '+' : '=',
+        Key.OemOpenBrackets => shift ? '{' : '[',
+        Key.OemCloseBrackets => shift ? '}' : ']',
+        Key.OemPipe => shift ? '|' : '\\',
+        Key.OemSemicolon => shift ? ':' : ';',
+        Key.OemQuotes => shift ? '"' : '\'',
+        Key.OemComma => shift ? '<' : ',',
+        Key.OemPeriod => shift ? '>' : '.',
+        Key.OemQuestion => shift ? '?' : '/',
 
         // Basic control characters.
-        "Enter" => '\n',
-        "Tab" => '\t',
-        "Back" => '\b',
+        Key.Enter => '\n',
+        Key.Tab => '\t',
+        Key.Back => '\b',
 
         _ => '\0'
       };

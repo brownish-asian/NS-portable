@@ -51,18 +51,34 @@ public readonly record struct KeyboardContext
     public bool IncludeMainApplicationBindings { get; }
 
     public KeyboardContext(Context value)
-        : this(value, value is not (Context.HelpWindow or Context.HelpWindowSecondG or Context.FreeMove))
+        : this(value, value is not (Context.HelpWindow or Context.HelpWindowSecondG or Context.FreeMove), validate: true)
     {
     }
 
     public KeyboardContext(Context value, bool includeMainApplicationBindings)
+        : this(value, includeMainApplicationBindings, validate: true)
     {
-        if (!Enum.IsDefined(typeof(Context), value))
+    }
+
+    private KeyboardContext(Context value, bool includeMainApplicationBindings, bool validate)
+    {
+        if (validate && !Enum.IsDefined(value))
             throw new ArgumentOutOfRangeException(nameof(value));
 
         Value = value;
         IncludeMainApplicationBindings = includeMainApplicationBindings;
     }
+
+    /// <summary>
+    /// Creates a context from the app's own parser state. The parser returns
+    /// defined Context values, so repeating the public-boundary enum check for
+    /// every physical keypress is unnecessary.
+    /// </summary>
+    internal static KeyboardContext FromTrustedContext(Context value) =>
+        new(
+            value,
+            value is not (Context.HelpWindow or Context.HelpWindowSecondG or Context.FreeMove),
+            validate: false);
 
     public static implicit operator KeyboardContext(Context context) => new(context);
 }

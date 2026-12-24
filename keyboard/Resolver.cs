@@ -11,7 +11,7 @@ public enum ResolutionKind
 }
 
 /// <summary>The structured outcome of resolving one physical keypress.</summary>
-public sealed record ResolutionResult(
+public readonly record struct ResolutionResult(
     ResolutionKind Kind,
     Gesture? Gesture = null,
     ActionId? ActionId = null,
@@ -37,7 +37,9 @@ public sealed class Resolver
         if (!Gesture.TryCreate(input.Key, input.KeyModifiers, out Gesture gesture))
             return new ResolutionResult(ResolutionKind.Consumed);
 
-        return Resolve(gesture, context, activeMap);
+        // This event-boundary path has already validated the physical key and
+        // modifiers. Resolve it directly rather than repeating that validation.
+        return ResolveValidatedGesture(gesture, context, activeMap);
     }
 
     public ResolutionResult Resolve(
@@ -47,9 +49,17 @@ public sealed class Resolver
     {
         ArgumentNullException.ThrowIfNull(activeMap);
 
-        if (!Gesture.TryCreate(gesture.Key, gesture.Modifiers, out _))
+        if (!Gesture.TryCreate(gesture.Key, gesture.Modifiers, out Gesture validatedGesture))
             return new ResolutionResult(ResolutionKind.Consumed);
 
+        return ResolveValidatedGesture(validatedGesture, context, activeMap);
+    }
+
+    private static ResolutionResult ResolveValidatedGesture(
+        Gesture gesture,
+        KeyboardContext context,
+        Map activeMap)
+    {
         if (!activeMap.TryResolve(context, gesture, out KeyBind? binding) || binding is null)
         {
             // FreeMove owns and swallows every key that is not one of its
