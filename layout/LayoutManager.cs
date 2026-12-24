@@ -387,6 +387,71 @@ public sealed class LayoutManager
             if (!double.IsNaN(config.Width) && !double.IsNaN(config.Height))
                 _setVerseDimensions(config.Width, config.Height);
         }
+        else if (id == UserInterface.RightList)
+        {
+            if (Math.Abs(config.ContentScale - 1) > 0.001)
+            {
+                // Preserve the existing fixed viewport when a profile has
+                // deliberately scaled its ListBox with RenderTransform.
+                control.Width = config.Width;
+                control.Height = config.Height;
+                control.MaxHeight = _canvas.Height;
+
+                if (control is Border scaledRightBorder && scaledRightBorder.Child is Control scaledRightContent)
+                    scaledRightContent.MaxHeight = _canvas.Height;
+            }
+            else
+            {
+                // The configured height is the list's maximum viewport, not a
+                // fixed surface height. Let the Border/ListBox measure to their
+                // content while retaining the profile limit for long lists.
+                double maxHeight = GetContentLimit(config.Height, _canvas.Height);
+                control.Width = config.Width;
+                control.Height = double.NaN;
+                control.MaxHeight = maxHeight;
+
+                if (control is Border rightBorder && rightBorder.Child is Control rightContent)
+                {
+                    rightContent.Height = double.NaN;
+                    rightContent.MaxHeight = maxHeight;
+                }
+            }
+        }
+        else if (id == UserInterface.BottomList)
+        {
+            if (Math.Abs(config.ContentScale - 1) > 0.001)
+            {
+                // Keep the old stretched viewport for profiles that use a
+                // RenderTransform scale; shrinking it to unscaled content
+                // would clip the transformed rows.
+                control.Width = config.Width;
+                control.Height = config.Height;
+                control.MaxWidth = _canvas.Width;
+
+                if (control is Border scaledBottomBorder && scaledBottomBorder.Child is Control scaledBottomContent)
+                {
+                    scaledBottomContent.MaxWidth = _canvas.Width;
+                    scaledBottomContent.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+                }
+            }
+            else
+            {
+                // The bottom list's configured width is a maximum viewport. Its
+                // horizontal ListBox should stay at its natural item width until
+                // that limit is reached, then use its existing horizontal scroll.
+                double maxWidth = GetContentLimit(config.Width, _canvas.Width);
+                control.Width = double.NaN;
+                control.Height = config.Height;
+                control.MaxWidth = maxWidth;
+
+                if (control is Border bottomBorder && bottomBorder.Child is Control bottomContent)
+                {
+                    bottomContent.Width = double.NaN;
+                    bottomContent.MaxWidth = maxWidth;
+                    bottomContent.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+                }
+            }
+        }
         else
         {
             control.Width = config.Width;
@@ -422,6 +487,11 @@ public sealed class LayoutManager
 
     private static double ActualDimension(double value) =>
         double.IsFinite(value) && value > 0 ? value : 1;
+
+    private static double GetContentLimit(double configuredLimit, double canvasLimit) =>
+        double.IsFinite(configuredLimit) && configuredLimit > 0
+            ? configuredLimit
+            : canvasLimit;
 
     private static TextAlignment ParseAlignment(string value) => value.ToLowerInvariant() switch
     {

@@ -1900,8 +1900,12 @@ public partial class MainViewModel : ViewModelBase
 
             case QuantifierEntry clickedQuantifier:
                 // A list click invokes the same semantic action as its active
-                // shortcut, without fabricating a physical key event.
-                HandleInputAction(clickedQuantifier.ActionId);
+                // shortcut, without fabricating a physical key event. Supply
+                // the represented quantity as the display token so the
+                // parser's normal command-buffer update also runs for clicks.
+                HandleInputAction(
+                    clickedQuantifier.ActionId,
+                    displayFallback: clickedQuantifier.Quantity.ToString(CultureInfo.InvariantCulture));
                 break;
 
             case AliasSuggestion clickedAlias:
