@@ -50,6 +50,38 @@ namespace navigationshurely.data
             return result;
         }
 
+        /// <summary>
+        /// Tests the exact displayed-reference text without allocating a new
+        /// reference string. This is used while filtering large search-result
+        /// collections, where ToString() per result would allocate on every key.
+        /// </summary>
+        public bool ReferenceContains(string value, int translationId)
+        {
+            if (string.IsNullOrEmpty(value))
+                return true;
+
+            // A Bible book title plus two Int32 values and separators always
+            // fits comfortably in this stack buffer (including unknown books).
+            Span<char> reference = stackalloc char[64];
+            string bookTitle = GetBookTitle(BookId, translationId);
+            bookTitle.AsSpan().CopyTo(reference);
+            int length = bookTitle.Length;
+            reference[length++] = ' ';
+
+            if (!Chapter.TryFormat(reference[length..], out int chapterLength))
+                return false;
+            length += chapterLength;
+            reference[length++] = ':';
+
+            if (!VerseNumber.TryFormat(reference[length..], out int verseLength))
+                return false;
+            length += verseLength;
+
+            return reference[..length].IndexOf(
+                value.AsSpan(),
+                StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public string Title() => GetBookTitle(
             BookId,
             BibleDatabase.Master().TranslationNumber());

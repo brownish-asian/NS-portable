@@ -26,6 +26,9 @@ public partial class MainWindow : Window
     private LayoutManager? _layoutManager;
     private CustomDesignRenderer? _designRenderer;
     private readonly ControlAnimator _controlAnimator = new();
+    private bool _searchScrollCallbackPending;
+    private int _pendingSearchScrollIndex = -1;
+    private long _pendingSearchScrollResultsVersion;
 
     public MainWindow()
     {
@@ -124,19 +127,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSearchSelectionChanged(Verse? verse)
+    private void OnSearchSelectionChanged(int selectedIndex, long resultsVersion)
     {
-        if (verse is null)
+        // Keep only the newest selection while a dispatcher callback is
+        // pending. Repeated j/k/G movements therefore schedule one scroll,
+        // not a queue of obsolete scroll operations.
+        _pendingSearchScrollIndex = selectedIndex;
+        _pendingSearchScrollResultsVersion = resultsVersion;
+        if (_searchScrollCallbackPending)
             return;
 
-        // The first search submission happens in Filter mode, before the
-        // results ListBox is populated. Ignore that notification; ListUpdate
-        // will announce the selected verse again when Choice mode is shown.
-        Dispatcher.UIThread.Post(() =>
+        _searchScrollCallbackPending = true;
+        Dispatcher.UIThread.Post(
+            FlushPendingSearchScroll,
+            DispatcherPriority.Background);
+    }
+
+    private void FlushPendingSearchScroll()
+    {
+        _searchScrollCallbackPending = false;
+
+        if (DataContext is not MainViewModel vm ||
+            !rightList.IsVisible ||
+            !vm.AreSearchResultsCurrentlyDisplayed ||
+            _pendingSearchScrollResultsVersion != vm.SearchResultsVersion ||
+            _pendingSearchScrollIndex < 0 ||
+            _pendingSearchScrollIndex >= rightList.ItemCount)
         {
-            if (rightList.IsVisible && rightList.Items.Contains(verse))
-                rightList.ScrollIntoView(verse);
-        });
+            return;
+        }
+
+        // Avalonia provides index-based scrolling; no Items.Contains linear
+        // membership scan is needed for each selection movement.
+        rightList.ScrollIntoView(_pendingSearchScrollIndex);
     }
 
     private void rightList_SelectionChanged(object? sender, SelectionChangedEventArgs e)

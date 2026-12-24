@@ -30,6 +30,11 @@ public class Navigator
     private List<Verse> locatedVerses = new();
     private List<Verse> filteringListedVerses = new();
     private int choiceVerseIndex = 0;
+    private Verse? selectedSearchVerse;
+    private long searchResultsVersion;
+
+    /// <summary>Changes whenever the active result sequence is replaced or filtered.</summary>
+    public long SearchResultsVersion => searchResultsVersion;
     private SearchRequest? userRequest;
     private bool isGlobalUiVisible;
     private string searchQuery = string.Empty;
@@ -381,11 +386,8 @@ public class Navigator
 
         if (clickedIndex >= 0)
         {
-            if (choiceVerseIndex >= 0 && choiceVerseIndex < filteringListedVerses.Count)
-                filteringListedVerses[choiceVerseIndex].Selected = false;
-
             choiceVerseIndex = clickedIndex;
-            filteringListedVerses[choiceVerseIndex].Selected = true;
+            SetSelectedSearchVerse(filteringListedVerses[choiceVerseIndex]);
         }
 
         // Search results are location-only objects. Resolve full biblical data
@@ -442,17 +444,18 @@ public class Navigator
             ?? throw new InvalidOperationException(
                 "A search request must be parsed before executing a search.");
 
-        // Deselect any previously displayed results before replacing them.
-        foreach (Verse oldVerse in locatedVerses)
-            oldVerse.Selected = false;
+        // Only one result is selected at a time. Deselect that item rather
+        // than notifying every observable row before replacing a large result set.
+        SetSelectedSearchVerse(null);
 
         locatedVerses = _database.Search(request);
         filteringListedVerses = locatedVerses;
         searchPortion = string.Empty;
         choiceVerseIndex = 0;
+        unchecked { searchResultsVersion++; }
 
-        if (filteringListedVerses.Count > 0)
-            filteringListedVerses[0].Selected = true;
+        SetSelectedSearchVerse(
+            filteringListedVerses.Count > 0 ? filteringListedVerses[0] : null);
         DisplaySearchResults?.Invoke(State.Choice);
         UserScrolledSomewhere?.Invoke();
     }
@@ -494,9 +497,8 @@ public class Navigator
         if (newIndex == choiceVerseIndex)
             return;
 
-        filteringListedVerses[choiceVerseIndex].Selected = false;
         choiceVerseIndex = newIndex;
-        filteringListedVerses[choiceVerseIndex].Selected = true;
+        SetSelectedSearchVerse(filteringListedVerses[choiceVerseIndex]);
         UserScrolledSomewhere?.Invoke();
     }
 
@@ -510,35 +512,52 @@ public class Navigator
             0,
             filteringListedVerses.Count - 1);
 
-        filteringListedVerses[choiceVerseIndex].Selected = false;
         choiceVerseIndex = isItLast
             ? filteringListedVerses.Count - 1
             : 0;
-        filteringListedVerses[choiceVerseIndex].Selected = true;
+        SetSelectedSearchVerse(filteringListedVerses[choiceVerseIndex]);
         UserScrolledSomewhere?.Invoke();
     }
 
     private void UpdateFilteredVerses()
     {
-        filteringListedVerses = string.IsNullOrEmpty(searchPortion)
-            ? locatedVerses
-            : locatedVerses
-                .Where(verse => verse.ToString().Contains(
-                    searchPortion,
-                    StringComparison.OrdinalIgnoreCase))
-                .ToList();
+        if (string.IsNullOrEmpty(searchPortion))
+        {
+            filteringListedVerses = locatedVerses;
+        }
+        else
+        {
+            // Translation is stable for this synchronous filter pass. Use the
+            // same formatted reference as Verse.ToString(), but match in a stack
+            // buffer so a broad result set does not allocate one string per row
+            // for every character typed.
+            int translationNumber = _database.TranslationNumber();
+            var filtered = new List<Verse>();
+            foreach (Verse verse in locatedVerses)
+            {
+                if (verse.ReferenceContains(searchPortion, translationNumber))
+                    filtered.Add(verse);
+            }
+            filteringListedVerses = filtered;
+        }
 
         choiceVerseIndex = 0;
+        SetSelectedSearchVerse(
+            filteringListedVerses.Count > 0 ? filteringListedVerses[0] : null);
+        unchecked { searchResultsVersion++; }
+    }
 
-        foreach (Verse verse in locatedVerses)
-        {
-            verse.Selected = false;
-        }
+    private void SetSelectedSearchVerse(Verse? verse)
+    {
+        if (ReferenceEquals(selectedSearchVerse, verse))
+            return;
 
-        if (filteringListedVerses.Count > 0)
-        {
-            filteringListedVerses[0].Selected = true;
-        }
+        if (selectedSearchVerse is not null)
+            selectedSearchVerse.Selected = false;
+
+        selectedSearchVerse = verse;
+        if (selectedSearchVerse is not null)
+            selectedSearchVerse.Selected = true;
     }
 
     public List<Verse> LocatedVerses()

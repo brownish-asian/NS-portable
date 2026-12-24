@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using navigationshurely.data;
 using navigationshurely.list;
@@ -73,6 +74,10 @@ public partial class MainViewModel : ViewModelBase
     private readonly Dictionary<string, Bitmap> _backgroundCache = new();
     private readonly SettingsGuy _settingsGuy;
     private readonly AppSettings _appSettings;
+    private const int InstantSearchDebounceMilliseconds = 220;
+
+    private readonly DispatcherTimer _instantSearchTimer = new();
+    private string? _pendingInstantSearchDraft;
     private bool _instantSearchEnabled;
     private bool _scrollWheelNavigationEnabled;
     private int _scrollSpeed = 1;
@@ -362,9 +367,10 @@ public partial class MainViewModel : ViewModelBase
     public bool IsValid => BufferState == CommandVisualState.Valid;
     public bool IsValidSubtle => BufferState == CommandVisualState.ValidSubtle;
 
-    // The view listens for this after keyboard-driven result movement so it
-    // can scroll the selected result into view without coupling the VM to UI.
-    public event Action<Verse?>? SearchSelectionChanged;
+    // The view listens for the selected index and result version after
+    // keyboard-driven movement. This avoids scanning the entire Items source
+    // merely to decide whether a selected item still belongs to the list.
+    public event Action<int, long>? SearchSelectionChanged;
     public event Action? HelpRequested;
     public event Action<string>? CopyTextRequested;
     public event Action? ExitRequested;
@@ -375,6 +381,9 @@ public partial class MainViewModel : ViewModelBase
 
     public MainViewModel()
     {
+        _instantSearchTimer.Interval = TimeSpan.FromMilliseconds(InstantSearchDebounceMilliseconds);
+        _instantSearchTimer.Tick += OnInstantSearchTimerTick;
+
         _settingsGuy = new SettingsGuy();
         AppSettings savedSettings = _settingsGuy.loAd();
         _appSettings = savedSettings;
@@ -843,6 +852,7 @@ public partial class MainViewModel : ViewModelBase
         _adminUnlockAcceptedForCurrentCommand = false;
 
         bool commandWasProcessedByNavigator = false;
+        bool explicitSearchWasSubmitted = false;
         if (status == EntireCommandStatus.Valid)
         {
             Command? command = _linguist.TakeCommand();
@@ -851,11 +861,24 @@ public partial class MainViewModel : ViewModelBase
                 _navigator.ProcessCommand(command);
                 NavigationAnimationRequested?.Invoke(command.Mode);
                 commandWasProcessedByNavigator = true;
-                RunInstantSearchIfNeeded();
+
+                explicitSearchWasSubmitted =
+                    command.Mode == State.Query &&
+                    command.Direction == Direct.Absolute &&
+                    command.Quantity == 0;
+
+                if (explicitSearchWasSubmitted)
+                {
+                    // The navigator has already executed this exact draft.
+                    // Cancel a pending live-search tick instead of running it twice.
+                    _lastInstantSearchDraft = _linguist.CurrentSearchDraft;
+                    CancelPendingInstantSearch();
+                }
             }
         }
 
-        RunInstantSearchIfNeeded();
+        if (!explicitSearchWasSubmitted)
+            RunInstantSearchIfNeeded();
         InterfaceUpdate(commandWasProcessedByNavigator);
 
         // Only complete commands are written. Partial input and transient
@@ -904,6 +927,7 @@ public partial class MainViewModel : ViewModelBase
             }
             else
             {
+                CancelPendingInstantSearch();
                 _linguist.MarkInstantSearchCompleted();
                 UpdateSearchHintsAndPromptVisibility();
             }
@@ -919,13 +943,53 @@ public partial class MainViewModel : ViewModelBase
         if (!_instantSearchEnabled ||
             _linguist.getState() is not (State.Query or State.Filter) ||
             !_linguist.CanRunSearchImmediately)
+        {
+            CancelPendingInstantSearch();
             return;
+        }
 
         string draft = _linguist.CurrentSearchDraft;
         if (string.IsNullOrWhiteSpace(draft) ||
             string.Equals(draft, _lastInstantSearchDraft, StringComparison.Ordinal))
+        {
+            CancelPendingInstantSearch();
             return;
+        }
 
+        // The currently displayed count belongs to the previous draft. Hide
+        // it while this draft is pending so the debounce never shows stale
+        // result metadata beside newly typed search text.
+        SearchSummaryText = string.Empty;
+        SearchSummaryIsVisible = false;
+
+        // Restart the one-shot dispatcher timer for every valid draft change.
+        // The shared SQLite connection remains UI-thread-owned; no background
+        // task can race normal navigation or translation changes.
+        _pendingInstantSearchDraft = draft;
+        _instantSearchTimer.Stop();
+        _instantSearchTimer.Start();
+    }
+
+    private void OnInstantSearchTimerTick(object? sender, EventArgs e)
+    {
+        _instantSearchTimer.Stop();
+        string? draft = _pendingInstantSearchDraft;
+        _pendingInstantSearchDraft = null;
+
+        // Validate the snapshot again at execution time. A timer that becomes
+        // due after the user changes mode, begins a filter token, or edits the
+        // draft must never publish results for stale input.
+        if (!_instantSearchEnabled ||
+            string.IsNullOrWhiteSpace(draft) ||
+            _linguist.getState() is not (State.Query or State.Filter) ||
+            !_linguist.CanRunSearchImmediately ||
+            !string.Equals(draft, _linguist.CurrentSearchDraft, StringComparison.Ordinal) ||
+            string.Equals(draft, _lastInstantSearchDraft, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _manager.BeginUpdateBatch();
         try
         {
             _navigator.ProcessCommand(new Command
@@ -938,11 +1002,22 @@ public partial class MainViewModel : ViewModelBase
             NavigationAnimationRequested?.Invoke(State.Query);
             _linguist.MarkInstantSearchCompleted();
             _lastInstantSearchDraft = draft;
+            InterfaceUpdate(commandWasProcessedByNavigator: true);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Instant search could not process the current search draft: {ex}");
         }
+        finally
+        {
+            _manager.EndUpdateBatch();
+        }
+    }
+
+    private void CancelPendingInstantSearch()
+    {
+        _instantSearchTimer.Stop();
+        _pendingInstantSearchDraft = null;
     }
 
     public void Introduction()
@@ -1424,6 +1499,8 @@ public partial class MainViewModel : ViewModelBase
 
     public void ReleaseResources()
     {
+        CancelPendingInstantSearch();
+        _instantSearchTimer.Tick -= OnInstantSearchTimerTick;
         _linguist.AdminSession -= HandleAdminSessionRequested;
         _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
         _keyboardMapService.ActiveMapChanged -= OnKeyboardMapChanged;
@@ -1545,15 +1622,22 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnUserScrolledSomewhere()
     {
-        var results = _navigator.LocatedVerses();
         int selectedIndex = _navigator.SelectedSearchIndex();
-
-        Verse? selectedVerse = selectedIndex >= 0 && selectedIndex < results.Count
-            ? results[selectedIndex]
-            : null;
-
-        SearchSelectionChanged?.Invoke(selectedVerse);
+        int resultCount = _navigator.LocatedVerses().Count;
+        if (selectedIndex >= 0 && selectedIndex < resultCount)
+        {
+            SearchSelectionChanged?.Invoke(
+                selectedIndex,
+                _navigator.SearchResultsVersion);
+        }
     }
+
+    public long SearchResultsVersion => _navigator.SearchResultsVersion;
+
+    public bool AreSearchResultsCurrentlyDisplayed =>
+        SearchUiRequestedVisible &&
+        _linguist.SearchResultsAvailable &&
+        (IsGuidedLayout || _linguist.getState() == State.Choice);
 
     private void UpdateSearchVisualState()
     {
