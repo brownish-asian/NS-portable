@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private HelpWindow? _helpWindow;
     private LayoutManager? _layoutManager;
     private CustomDesignRenderer? _designRenderer;
+    private Control[] _allAnimationTargets = Array.Empty<Control>();
     private readonly ControlAnimator _controlAnimator = new();
     private bool _searchScrollCallbackPending;
     private int _pendingSearchScrollIndex = -1;
@@ -265,12 +266,15 @@ public partial class MainWindow : Window
             if (isListRule)
                 continue;
 
-            IEnumerable<Control> targets = rule.Target.Equals("all", StringComparison.OrdinalIgnoreCase)
-                ? GetAllAnimationTargets()
-                : new[] { FindAnimationTarget(rule.Target) }.Where(control => control is not null).Cast<Control>();
-
-            foreach (Control target in targets)
+            if (rule.Target.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (Control target in _allAnimationTargets)
+                    _controlAnimator.Animate(target, rule.Effect, rule.DurationMs);
+            }
+            else if (FindAnimationTarget(rule.Target) is Control target)
+            {
                 _controlAnimator.Animate(target, rule.Effect, rule.DurationMs);
+            }
         }
     }
 
@@ -323,14 +327,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private IEnumerable<Control> GetAllAnimationTargets()
+    private void RefreshAllAnimationTargets()
     {
-        Control[] builtIn =
-        [TitleBox, TranslationBox, VerseBox, frequencyBox, aliasBox, ModeBox,
-         guidedHudRegion, searchBorder, BufferBoxBorder];
-        return _designRenderer is null
-            ? builtIn
-            : builtIn.Concat(_designRenderer.RenderedElements).Distinct();
+        var targets = new List<Control>(10 + (_designRenderer?.RenderedElements.Count ?? 0))
+        {
+            TitleBox,
+            TranslationBox,
+            VerseBox,
+            frequencyBox,
+            aliasBox,
+            ModeBox,
+            guidedHudRegion,
+            searchBorder,
+            BufferBoxBorder
+        };
+
+        if (_designRenderer is not null)
+        {
+            foreach (Control control in _designRenderer.RenderedElements)
+            {
+                if (!targets.Contains(control))
+                    targets.Add(control);
+            }
+        }
+
+        _allAnimationTargets = targets.ToArray();
     }
 
     private Control? FindAnimationTarget(string target)
@@ -413,6 +434,7 @@ public partial class MainWindow : Window
     {
         _designRenderer ??= new CustomDesignRenderer(MainCanvas);
         _designRenderer.Refresh(viewModel.CurrentDesigns, viewModel.GetLayoutConfig(UserInterface.GuidedHud));
+        RefreshAllAnimationTargets();
     }
 
     private void OnTerminalPanelCloseAnimationCompleted()
@@ -430,6 +452,7 @@ public partial class MainWindow : Window
         _controlAnimator.Dispose();
         _designRenderer?.Dispose();
         _designRenderer = null;
+        _allAnimationTargets = Array.Empty<Control>();
         if (DataContext is MainViewModel vm)
         {
             vm.SearchSelectionChanged -= OnSearchSelectionChanged;

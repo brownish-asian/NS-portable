@@ -29,7 +29,9 @@ public sealed class CustomDesignRenderer : IDisposable
 
     public CustomDesignRenderer(Canvas canvas) => _canvas = canvas ?? throw new ArgumentNullException(nameof(canvas));
 
-    public IReadOnlyCollection<Control> RenderedElements => _rendered.Values.ToList();
+    // Dictionary.ValueCollection is already an IReadOnlyCollection. Returning
+    // it avoids allocating a snapshot merely to enumerate animation targets.
+    public IReadOnlyCollection<Control> RenderedElements => _rendered.Values;
     public Control? Find(string name) => _rendered.TryGetValue(name, out Control? found) ? found : null;
 
     public bool IsWithinCustomDesign(Visual? candidate)

@@ -41,7 +41,13 @@ public sealed class Profile : StorageFacility
 
     internal void MarkAnimationDefaultsInitialized(bool value) => AnimationDefaultsInitialized = value;
 
-    public IReadOnlyList<AnimationRule> AnimationRules => Children.OfType<AnimationRule>().ToList();
+    private IReadOnlyList<AnimationRule>? _animationRulesCache;
+
+    // Animation rules are consulted on every completed navigation command.
+    // Materialise them only when the profile's rule set changes, not for each
+    // key-repeat event.
+    public IReadOnlyList<AnimationRule> AnimationRules =>
+        _animationRulesCache ??= Array.AsReadOnly(Children.OfType<AnimationRule>().ToArray());
 
     /// <summary>All custom visuals owned by this profile, stored as virtual filesystem children.</summary>
     public IReadOnlyList<DesignElement> Designs => Children.OfType<DesignElement>().ToList();
@@ -113,6 +119,16 @@ public sealed class Profile : StorageFacility
                 throw new InvalidOperationException($"A design named '{design.Name}' already exists in this profile.");
         }
         base.AddData(item);
+        if (item is AnimationRule)
+            _animationRulesCache = null;
+    }
+
+    public override bool RemoveData(Data item)
+    {
+        bool removed = base.RemoveData(item);
+        if (removed && item is AnimationRule)
+            _animationRulesCache = null;
+        return removed;
     }
 
     public void SetImageDesign(string name, string path)

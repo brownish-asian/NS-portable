@@ -38,6 +38,22 @@ public class Manager
     private bool _lastObservedGuidedLayout;
     private bool _hasObservedViewState;
 
+    private readonly record struct NavigationOptionsCacheKey(
+        State State,
+        Context Context,
+        string? BookAliasPrefix,
+        string? VerseAliasPrefix,
+        int TranslationNumber,
+        Map Map);
+
+    private readonly record struct MovementEnderCacheKey(Map Map, Context Context);
+
+    private NavigationOptionsCacheKey? _navigationOptionsCacheKey;
+    private IReadOnlyList<object?>? _navigationOptionsCache;
+    private MovementEnderCacheKey? _movementEnderCacheKey;
+    private ObservableCollection<object?>? _movementEnderCache;
+    private readonly Dictionary<(ActionId ActionId, Context Context), string> _shortcutCache = new();
+
     private enum RightListMode
     {
         None,
@@ -55,7 +71,11 @@ public class Manager
 
     // Main (right-hand) list. It is intentionally mixed-type because it
     // contains verses, marks, and navigation suggestions.
-    public ObservableCollection<object?> Items { get; private set; } = new();
+    // Search results are already an indexed List<Verse>. Keep that list as the
+    // ItemsSource instead of copying every row into a second collection.
+    // IReadOnlyList is sufficient for Avalonia's ListBox and preserves the
+    // existing virtualized item presentation.
+    public IReadOnlyList<object?> Items { get; private set; } = Array.Empty<object?>();
     public bool Visibility { get; private set; }
 
     // Bottom (horizontal) list. Search filters are strings; movement endings
@@ -120,7 +140,22 @@ public class Manager
 
     private void OnKeyboardMapChanged(Map _)
     {
+        _shortcutCache.Clear();
+        _navigationOptionsCacheKey = null;
+        _navigationOptionsCache = null;
+        _movementEnderCacheKey = null;
+        _movementEnderCache = null;
         UpdateList();
+    }
+
+    /// <summary>
+    /// Invalidates materialized alias/book suggestions after the mutable alias
+    /// catalogue changes. The next normal list update rebuilds them once.
+    /// </summary>
+    public void InvalidateNavigationOptions()
+    {
+        _navigationOptionsCacheKey = null;
+        _navigationOptionsCache = null;
     }
 
     // =========================================================
@@ -183,16 +218,14 @@ public class Manager
 
         if (showSearchResults)
         {
-            // LocatedVerses returns the current filtered list. Its identity only
-            // changes when a search/filter creates a different result sequence;
-            // selection movement mutates Verse.Selected on the existing rows.
-            // This avoids walking and copying tens of thousands of results for
-            // ordinary parser updates or j/k movement.
+            // LocatedVerses is the current filtered List<Verse>. Reuse it as
+            // the ItemsSource; copying it into an ObservableCollection made
+            // every new filter allocate and enumerate the entire result set.
             List<Verse> results = _navigator.LocatedVerses();
             if (_lastRightListMode != RightListMode.SearchResults ||
                 !ReferenceEquals(results, _lastSearchResultsSource))
             {
-                Items = new ObservableCollection<object?>(results.Cast<object?>());
+                Items = results;
                 rightItemsChanged = true;
             }
 
@@ -245,9 +278,26 @@ public class Manager
         }
         else if (!_searchUiRequestedVisible && !_marksVisible && _optionsVisible)
         {
-            List<object?> newItems = new();
-            UpdateNavigationOptions(newItems, currentState);
-            Items = ReplaceItemsIfDifferent(Items, newItems, out rightItemsChanged);
+            NavigationOptionsCacheKey key = new(
+                currentState,
+                _linguist.GetKeyboardContext(),
+                _linguist.BookAliasSuggestionPrefix(),
+                _linguist.AliasSuggestionPrefix(),
+                _database.TranslationNumber(),
+                _keyboardMapService.ActiveMap);
+
+            if (_navigationOptionsCache is null ||
+                _navigationOptionsCacheKey != key)
+            {
+                List<object?> newItems = new();
+                UpdateNavigationOptions(newItems, currentState);
+                _navigationOptionsCache = new ObservableCollection<object?>(newItems);
+                _navigationOptionsCacheKey = key;
+            }
+
+            IReadOnlyList<object?> cachedItems = _navigationOptionsCache;
+            rightItemsChanged = !ReferenceEquals(Items, cachedItems);
+            Items = cachedItems;
             _lastRightListMode = RightListMode.NavigationOptions;
             _lastSearchResultsSource = null;
             rightItemCount = Items.Count;
@@ -291,8 +341,6 @@ public class Manager
 
     private bool UpdateBottomList(State currentState)
     {
-        List<object?> newItems = new();
-
         bool showSearchFilters =
             _globalUiVisible &&
             _searchUiRequestedVisible;
@@ -305,32 +353,61 @@ public class Manager
 
         if (showSearchFilters)
         {
-            foreach (string filter in _navigator.GetActiveSearchFilters())
-                newItems.Add(filter);
+            IReadOnlyList<string> filters = _navigator.GetActiveSearchFilters();
+            BottomItems = ReplaceItemsIfDifferent(BottomItems, filters, out bool filterItemsChanged);
+            bool filterVisibilityChanged = BottomVisibility != (filters.Count > 0);
+            BottomVisibility = filters.Count > 0;
+            return filterItemsChanged || filterVisibilityChanged;
         }
         else if (showMovementEnders)
         {
             Context context = _linguist.GetKeyboardContext();
-            foreach ((ActionId actionId, string meaning) in MovementEnderOptions)
+            MovementEnderCacheKey key = new(_keyboardMapService.ActiveMap, context);
+            if (_movementEnderCache is null || _movementEnderCacheKey != key)
             {
-                newItems.Add(new MovementEnderEntry
+                List<object?> newItems = new();
+                foreach ((ActionId actionId, string meaning) in MovementEnderOptions)
                 {
-                    ActionId = actionId,
-                    Shortcut = GetShortcut(actionId, context),
-                    Meaning = meaning
-                });
+                    newItems.Add(new MovementEnderEntry
+                    {
+                        ActionId = actionId,
+                        Shortcut = GetShortcut(actionId, context),
+                        Meaning = meaning
+                    });
+                }
+
+                _movementEnderCache = new ObservableCollection<object?>(newItems);
+                _movementEnderCacheKey = key;
             }
+
+            bool movementItemsChanged = !ReferenceEquals(BottomItems, _movementEnderCache);
+            BottomItems = _movementEnderCache;
+            bool movementVisibility = BottomItems.Count > 0;
+            bool movementVisibilityChanged = BottomVisibility != movementVisibility;
+            BottomVisibility = movementVisibility;
+            return movementItemsChanged || movementVisibilityChanged;
         }
 
-        BottomItems = ReplaceItemsIfDifferent(BottomItems, newItems, out bool itemsChanged);
-        bool newVisibility = newItems.Count > 0;
-        bool visibilityChanged = BottomVisibility != newVisibility;
-        BottomVisibility = newVisibility;
+        BottomItems = ReplaceItemsIfDifferent(BottomItems, Array.Empty<object?>(), out bool itemsChanged);
+        bool visibilityChanged = BottomVisibility;
+        BottomVisibility = false;
         return itemsChanged || visibilityChanged;
     }
 
     private static ObservableCollection<object?> ReplaceItemsIfDifferent(
         ObservableCollection<object?> current,
+        IReadOnlyList<object?> replacement,
+        out bool changed)
+    {
+        IReadOnlyList<object?> result = ReplaceItemsIfDifferent(
+            (IReadOnlyList<object?>)current,
+            replacement,
+            out changed);
+        return (ObservableCollection<object?>)result;
+    }
+
+    private static IReadOnlyList<object?> ReplaceItemsIfDifferent(
+        IReadOnlyList<object?> current,
         IReadOnlyList<object?> replacement,
         out bool changed)
     {
@@ -438,9 +515,29 @@ public class Manager
             items.Add(suggestion);
     }
 
-    private string GetShortcut(ActionId actionId, Context context) =>
-        string.Join(" / ", _keyboardMapService.GetEffectiveGestures(actionId, context)
-            .Select(GestureParser.FormatForDisplay));
+    private string GetShortcut(ActionId actionId, Context context)
+    {
+        var key = (actionId, context);
+        if (_shortcutCache.TryGetValue(key, out string? cached))
+            return cached;
+
+        IReadOnlyList<Gesture> gestures = _keyboardMapService.GetEffectiveGestures(actionId, context);
+        string label;
+        if (gestures.Count == 0)
+        {
+            label = string.Empty;
+        }
+        else
+        {
+            string[] formatted = new string[gestures.Count];
+            for (int i = 0; i < gestures.Count; i++)
+                formatted[i] = GestureParser.FormatForDisplay(gestures[i]);
+            label = string.Join(" / ", formatted);
+        }
+
+        _shortcutCache.Add(key, label);
+        return label;
+    }
 
     private static bool IsChapterOrVerseMode(State currentState) =>
         currentState == State.C || currentState == State.V;

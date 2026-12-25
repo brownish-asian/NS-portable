@@ -106,8 +106,10 @@ public partial class MainViewModel : ViewModelBase
     private readonly SettingsGuy _settingsGuy;
     private readonly AppSettings _appSettings;
     private const int InstantSearchDebounceMilliseconds = 220;
+    private const int NavigationSettingsSaveDelayMilliseconds = 300;
 
     private readonly DispatcherTimer _instantSearchTimer = new();
+    private readonly DispatcherTimer _navigationSettingsSaveTimer = new();
     private string? _pendingInstantSearchDraft;
     private bool _instantSearchEnabled;
     private bool _scrollWheelNavigationEnabled;
@@ -140,8 +142,15 @@ public partial class MainViewModel : ViewModelBase
     private CancellationTokenSource? _queuedNavigationSaveCts;
     private long _settingsSaveGeneration;
     private int _lastCapturedBookmarkVersion = -1;
-
-    private const int NavigationSettingsSaveDelayMilliseconds = 300;
+    private bool _interfaceUpdatePending;
+    private bool _pendingNavigatorCommandProcessed;
+    private bool _resourcesReleased;
+    private readonly record struct KeyboardInstructionKey(
+        Context Context,
+        State State,
+        bool SearchVisible,
+        Map ActiveMap);
+    private KeyboardInstructionKey? _lastKeyboardInstructionKey;
 
     [ObservableProperty]
     private string _titleText = "";
@@ -214,7 +223,7 @@ public partial class MainViewModel : ViewModelBase
     private double _verseFontSizeAdjustment = 0;
 
     [ObservableProperty]
-    private ObservableCollection<object?> _rightList = new ObservableCollection<object?>();
+    private IReadOnlyList<object?> _rightList = Array.Empty<object?>();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RightListSurfaceIsVisible))]
@@ -419,6 +428,8 @@ public partial class MainViewModel : ViewModelBase
     {
         _instantSearchTimer.Interval = TimeSpan.FromMilliseconds(InstantSearchDebounceMilliseconds);
         _instantSearchTimer.Tick += OnInstantSearchTimerTick;
+        _navigationSettingsSaveTimer.Interval = TimeSpan.FromMilliseconds(NavigationSettingsSaveDelayMilliseconds);
+        _navigationSettingsSaveTimer.Tick += OnNavigationSettingsSaveTimerTick;
 
         _settingsGuy = new SettingsGuy();
         AppSettings savedSettings = _settingsGuy.loAd();
@@ -664,6 +675,8 @@ public partial class MainViewModel : ViewModelBase
         }
 
         _verseAliasNeedsRefresh = true;
+        _navigator.InvalidateAliasSuggestionCache();
+        _manager.InvalidateNavigationOptions();
         InterfaceUpdate();
     }
 
@@ -685,6 +698,8 @@ public partial class MainViewModel : ViewModelBase
         }
 
         _verseAliasNeedsRefresh = true;
+        _navigator.InvalidateAliasSuggestionCache();
+        _manager.InvalidateNavigationOptions();
         InterfaceUpdate();
     }
 
@@ -917,7 +932,11 @@ public partial class MainViewModel : ViewModelBase
 
         if (!explicitSearchWasSubmitted)
             RunInstantSearchIfNeeded();
-        InterfaceUpdate(commandWasProcessedByNavigator);
+        // Navigation and parser state are already fully processed in order.
+        // Defer only presentation work below Input priority. Navigation and
+        // parser work is never queued or coalesced; already-pending key events
+        // run first, and one latest-state visual refresh follows the burst.
+        QueueInterfaceUpdate(commandWasProcessedByNavigator);
 
         // Only complete commands are written. Partial input and transient
         // search/UI state are deliberately not persisted.
@@ -1063,8 +1082,37 @@ public partial class MainViewModel : ViewModelBase
       InterfaceUpdate();
     }
 
+    private void QueueInterfaceUpdate(bool commandWasProcessedByNavigator = false)
+    {
+        if (_resourcesReleased)
+            return;
+
+        _pendingNavigatorCommandProcessed = commandWasProcessedByNavigator;
+        if (_interfaceUpdatePending)
+            return;
+
+        _interfaceUpdatePending = true;
+        Dispatcher.UIThread.Post(FlushPendingInterfaceUpdate, DispatcherPriority.Background);
+    }
+
+    private void FlushPendingInterfaceUpdate()
+    {
+        if (_resourcesReleased || !_interfaceUpdatePending)
+            return;
+
+        _interfaceUpdatePending = false;
+        bool commandWasProcessedByNavigator = _pendingNavigatorCommandProcessed;
+        _pendingNavigatorCommandProcessed = false;
+        InterfaceUpdate(commandWasProcessedByNavigator);
+    }
+
     private void InterfaceUpdate(bool commandWasProcessedByNavigator = false)
     {
+        // A synchronous non-keyboard refresh supersedes a pending presentation
+        // callback. The callback may still execute, but it will see no pending
+        // work and will not repeat this complete update.
+        _interfaceUpdatePending = false;
+        _pendingNavigatorCommandProcessed = false;
         Verse currentVerse = _navigator.CurrentVerse;
         int translationNumber = _database.TranslationNumber();
         bool displayedVerseChanged = !ReferenceEquals(currentVerse, _lastDisplayedVerse) ||
@@ -1404,6 +1452,7 @@ public partial class MainViewModel : ViewModelBase
     /// </summary>
     public void SaveSettings()
     {
+        _navigationSettingsSaveTimer.Stop();
         UpdateSettingsSnapshot();
 
         try
@@ -1424,8 +1473,24 @@ public partial class MainViewModel : ViewModelBase
 
     private void QueueNavigationSettingsSave()
     {
-        // Do not enqueue a disk write for a command that did not change any
-        // persisted navigation or preference state (for example help/copy).
+        if (_resourcesReleased)
+            return;
+
+        // Keep a single UI timer alive across a rapid navigation burst. The
+        // prior implementation cloned settings, allocated a CancellationTokenSource
+        // and started a new delayed Task for every verse, even though all but
+        // the final location were immediately superseded.
+        _navigationSettingsSaveTimer.Stop();
+        _navigationSettingsSaveTimer.Start();
+    }
+
+    private void OnNavigationSettingsSaveTimerTick(object? sender, EventArgs e)
+    {
+        _navigationSettingsSaveTimer.Stop();
+
+        // Capture only the latest location after the input stream has paused.
+        // No snapshot, dictionary copy or background task is allocated for an
+        // intermediate verse that is never persisted.
         if (!UpdateSettingsSnapshot())
             return;
 
@@ -1442,19 +1507,16 @@ public partial class MainViewModel : ViewModelBase
         }
 
         CancelSafely(previous);
-        _ = PersistNavigationSettingsAfterDelayAsync(snapshot, source, generation);
+        _ = PersistNavigationSettingsAsync(snapshot, source, generation);
     }
 
-    private async Task PersistNavigationSettingsAfterDelayAsync(
+    private async Task PersistNavigationSettingsAsync(
         AppSettings snapshot,
         CancellationTokenSource source,
         long generation)
     {
         try
         {
-            await Task.Delay(NavigationSettingsSaveDelayMilliseconds, source.Token)
-                .ConfigureAwait(false);
-
             await _settingsWriteGate.WaitAsync(source.Token).ConfigureAwait(false);
             try
             {
@@ -1497,6 +1559,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void WriteSettingsSnapshotSynchronously()
     {
+        _navigationSettingsSaveTimer.Stop();
         CancellationTokenSource? pending;
         lock (_settingsSaveSync)
         {
@@ -1611,6 +1674,9 @@ public partial class MainViewModel : ViewModelBase
 
     public void ReleaseResources()
     {
+        _resourcesReleased = true;
+        _navigationSettingsSaveTimer.Stop();
+        _navigationSettingsSaveTimer.Tick -= OnNavigationSettingsSaveTimerTick;
         CancelPendingInstantSearch();
         _instantSearchTimer.Tick -= OnInstantSearchTimerTick;
         _linguist.AdminSession -= HandleAdminSessionRequested;
@@ -1645,12 +1711,26 @@ public partial class MainViewModel : ViewModelBase
         // Manager listens to the same event and rebuilds the suggestion lists.
         // Refresh the separately rendered instruction labels here.
         _shortcutLabelCache.Clear();
+        _lastKeyboardInstructionKey = null;
         UpdateKeyboardInstructionText();
     }
 
     private void UpdateKeyboardInstructionText()
     {
         Context currentContext = _linguist.GetKeyboardContext();
+        State navigationState = _linguist.getState();
+        KeyboardInstructionKey instructionKey = new(
+            currentContext,
+            navigationState,
+            SearchUiRequestedVisible,
+            _keyboardMapService.ActiveMap);
+
+        // The instruction text depends on mode/context and the effective map,
+        // not on the verse number or every character typed into a search query.
+        if (_lastKeyboardInstructionKey == instructionKey)
+            return;
+
+        _lastKeyboardInstructionKey = instructionKey;
 
         if (SearchUiRequestedVisible)
         {
@@ -1663,7 +1743,6 @@ public partial class MainViewModel : ViewModelBase
         {
             // Keep the original hint's meaning, but read each shortcut from
             // the contexts in which those semantic actions are actually used.
-            State navigationState = _linguist.getState();
             Context modeStartContext = navigationState switch
             {
                 State.B => Context.MainBookStart,

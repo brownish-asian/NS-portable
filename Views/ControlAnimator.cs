@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -27,6 +26,10 @@ internal sealed class ControlAnimator : IDisposable
     }
 
     private readonly Dictionary<Control, AnimationRun> _active = new();
+    // Reused scratch storage avoids allocating an AnimationRun[] on every
+    // 16 ms tick. Completed runs are removed only after the dictionary has
+    // finished being enumerated.
+    private readonly List<AnimationRun> _completedThisTick = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private bool _disposed;
 
@@ -110,8 +113,11 @@ internal sealed class ControlAnimator : IDisposable
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        foreach (AnimationRun run in _active.Values.ToArray())
+        _completedThisTick.Clear();
+
+        foreach (KeyValuePair<Control, AnimationRun> pair in _active)
         {
+            AnimationRun run = pair.Value;
             if (!_active.TryGetValue(run.Control, out AnimationRun? current) || !ReferenceEquals(current, run))
                 continue;
 
@@ -123,10 +129,21 @@ internal sealed class ControlAnimator : IDisposable
             if (progress >= 1)
             {
                 Restore(run);
+                _completedThisTick.Add(run);
+            }
+        }
+
+        for (int i = 0; i < _completedThisTick.Count; i++)
+        {
+            AnimationRun run = _completedThisTick[i];
+            if (_active.TryGetValue(run.Control, out AnimationRun? current) && ReferenceEquals(current, run))
+            {
                 _active.Remove(run.Control);
                 run.Completed?.Invoke();
             }
         }
+
+        _completedThisTick.Clear();
 
         if (_active.Count == 0)
             _timer.Stop();
@@ -237,5 +254,6 @@ internal sealed class ControlAnimator : IDisposable
         foreach (AnimationRun run in _active.Values)
             Restore(run);
         _active.Clear();
+        _completedThisTick.Clear();
     }
 }

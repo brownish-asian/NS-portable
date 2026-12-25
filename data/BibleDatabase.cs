@@ -13,6 +13,7 @@ public class BibleDatabase
     private const int VerseCacheCapacity = 512;
 
     private SqliteConnection _connection;
+    private SqliteCommand _verseLookupCommand;
     private string _databasePath;
     private int translationNumber;
     private string? _translationNameCache;
@@ -68,6 +69,27 @@ public class BibleDatabase
     {
         _databasePath = Path.GetFullPath(databasePath);
         _connection = OpenConnection(_databasePath);
+        _verseLookupCommand = CreatePreparedVerseLookupCommand();
+    }
+
+    private SqliteCommand CreatePreparedVerseLookupCommand()
+    {
+        SqliteCommand command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT TranslationId, Text
+            FROM Verses
+            WHERE TranslationId IN (1, 2, $activeTranslation)
+              AND BookId = $bookId
+              AND Chapter = $chapter
+              AND Verse = $verse
+            ORDER BY TranslationId;
+            """;
+        command.Parameters.Add("$activeTranslation", SqliteType.Integer);
+        command.Parameters.Add("$bookId", SqliteType.Integer);
+        command.Parameters.Add("$chapter", SqliteType.Integer);
+        command.Parameters.Add("$verse", SqliteType.Integer);
+        command.Prepare();
+        return command;
     }
 
     private static SqliteConnection OpenConnection(string databasePath)
@@ -166,8 +188,10 @@ public class BibleDatabase
         }
 
         SqliteConnection replacement = OpenConnection(userPath);
+        _verseLookupCommand.Dispose();
         _connection.Dispose();
         _connection = replacement;
+        _verseLookupCommand = CreatePreparedVerseLookupCommand();
         _databasePath = userPath;
     }
 
@@ -337,24 +361,16 @@ public class BibleDatabase
 
         _cacheMisses++;
 
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
-            SELECT TranslationId, Text
-            FROM Verses
-            WHERE TranslationId IN (1, 2, $activeTranslation)
-              AND BookId = $bookId
-              AND Chapter = $chapter
-              AND Verse = $verse
-            ORDER BY TranslationId;
-            """;
-
-        command.Parameters.AddWithValue("$activeTranslation", translationNumber);
-        command.Parameters.AddWithValue("$bookId", bookId);
-        command.Parameters.AddWithValue("$chapter", chapter);
-        command.Parameters.AddWithValue("$verse", verseNumber);
+        // The connection is owned by the UI-thread navigation/database path.
+        // Reuse one prepared statement instead of allocating a command and
+        // four parameters for every previously unseen verse.
+        _verseLookupCommand.Parameters["$activeTranslation"].Value = translationNumber;
+        _verseLookupCommand.Parameters["$bookId"].Value = bookId;
+        _verseLookupCommand.Parameters["$chapter"].Value = chapter;
+        _verseLookupCommand.Parameters["$verse"].Value = verseNumber;
 
         var texts = new Dictionary<int, string>(3);
-        using (var reader = command.ExecuteReader())
+        using (var reader = _verseLookupCommand.ExecuteReader())
         {
             while (reader.Read())
                 texts[reader.GetInt32(0)] = reader.GetString(1);

@@ -20,8 +20,14 @@ namespace navigationshurely.normalinput
     private int previousQuantifier = 1;
     private char? activeFilter;
     private string searchQuery = string.Empty;
-    private string wholeQueryWithCommas;
-    private string lastSubmittedSearch;
+    // Search fields 1..7 are stored independently from the query (field 0).
+    // The serialized command is materialized lazily only when a search is
+    // submitted or the instant-search runner actually needs its snapshot.
+    private readonly string[] searchFilterFields = ["", "", "", "", "lt", "os", "mf"];
+    private readonly string[] submittedSearchFilterFields = ["", "", "", "", "lt", "os", "mf"];
+    private string submittedSearchQuery = string.Empty;
+    private string? cachedSearchDraft;
+    private bool? lastReportedEnterVisibility;
     private bool isAllowed;
 
 
@@ -54,8 +60,7 @@ namespace navigationshurely.normalinput
       _actionCatalog = actionCatalog ?? ActionCatalog.Default;
       isAllowed = false;
       validity = EntireCommandStatus.Incomplete;
-      wholeQueryWithCommas = ",,,,,lt,os,mf";
-      lastSubmittedSearch = wholeQueryWithCommas;
+      cachedSearchDraft = null;
     }
 
     private static readonly Dictionary<string, int> BCommands = new()
@@ -1335,7 +1340,6 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     private void AddFilter(string whichFilter, string option, bool weAreDeleting)
     {
-      string[] filterParts = wholeQueryWithCommas.Split(',');
       string newFilter = whichFilter + option;
       int filterIndex;
       switch (whichFilter)
@@ -1365,19 +1369,15 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           filterIndex = 0;
           break;
       }
-      if (weAreDeleting)
-      {
-        filterParts[filterIndex] = "";
-      }
-      else
-      {
-        filterParts[filterIndex] = newFilter;
-      }
+      if (filterIndex == 0)
+        return;
+
+      searchFilterFields[filterIndex - 1] = weAreDeleting ? string.Empty : newFilter;
+      InvalidateSearchDraftCache();
       activeFilter = null;
       parseState = ParseState.Start;
       commandBuffer = string.Empty;
       quantifier = 0;
-      wholeQueryWithCommas = string.Join(',', filterParts);
       NotifySearchDraftVisibilityChanged();
       AFilterWasChanged();
     }
@@ -1484,7 +1484,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     private void AFilterWasChanged()
     {
       // Quantity 1 refreshes the filter model, not the search results.
-      command = new Command { Mode = State.Query, Direction = Direct.Absolute, Quantity = 1, SearchText = wholeQueryWithCommas };
+      command = new Command { Mode = State.Query, Direction = Direct.Absolute, Quantity = 1, SearchText = CurrentSearchDraft };
     }
 
     private EntireCommandStatus ShipOutProperSearchCommand()
@@ -1492,7 +1492,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       // Capture the source phrase before the structured search draft is
       // handed to the database. MainWindow must never parse SearchText
       // to reconstruct the user's original input.
-      command = new Command { Mode = State.Query, Quantity = 0, Direction = Direct.Absolute, SearchText = wholeQueryWithCommas };
+      command = new Command { Mode = State.Query, Quantity = 0, Direction = Direct.Absolute, SearchText = CurrentSearchDraft };
       if (isAllowed)
       {
         AdminSession?.Invoke();
@@ -1500,7 +1500,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         return validity;
       }
 
-      lastSubmittedSearch = wholeQueryWithCommas;
+      MarkCurrentSearchSubmitted();
       parseState = ParseState.Start;
       commandBuffer = string.Empty;
       quantifier = 0;
@@ -1512,16 +1512,43 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
 
     private void SyncQueryIntoSearchDraft()
     {
-      string[] filterParts = wholeQueryWithCommas.Split(',');
-      if (filterParts.Length != 8)
+      // The query already lives in its own field; only invalidate the lazy
+      // serialized form. No split, temporary array or joined string is needed
+      // for each typed/deleted character.
+      InvalidateSearchDraftCache();
+      NotifySearchDraftVisibilityChanged();
+    }
+
+    private void InvalidateSearchDraftCache() => cachedSearchDraft = null;
+
+    private string SerializeSearchDraft() => cachedSearchDraft ??= string.Concat(
+      searchQuery, ",",
+      searchFilterFields[0], ",",
+      searchFilterFields[1], ",",
+      searchFilterFields[2], ",",
+      searchFilterFields[3], ",",
+      searchFilterFields[4], ",",
+      searchFilterFields[5], ",",
+      searchFilterFields[6]);
+
+    private bool HasUnsubmittedSearchChanges()
+    {
+      if (!string.Equals(searchQuery, submittedSearchQuery, StringComparison.Ordinal))
+        return true;
+
+      for (int i = 0; i < searchFilterFields.Length; i++)
       {
-        throw new InvalidOperationException(
-            "The search draft must contain exactly eight fields.");
+        if (!string.Equals(searchFilterFields[i], submittedSearchFilterFields[i], StringComparison.Ordinal))
+          return true;
       }
 
-      filterParts[0] = searchQuery;
-      wholeQueryWithCommas = string.Join(',', filterParts);
-      NotifySearchDraftVisibilityChanged();
+      return false;
+    }
+
+    private void MarkCurrentSearchSubmitted()
+    {
+      submittedSearchQuery = searchQuery;
+      Array.Copy(searchFilterFields, submittedSearchFilterFields, searchFilterFields.Length);
     }
 
     private void NotifySearchDraftVisibilityChanged()
@@ -1531,13 +1558,14 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
         parseState == ParseState.Start &&
         activeFilter == null;
 
-      bool hasUnsubmittedChanges = !string.Equals(
-          wholeQueryWithCommas,
-          lastSubmittedSearch,
-          StringComparison.Ordinal);
+      bool hasUnsubmittedChanges = HasUnsubmittedSearchChanges();
 
       bool enterVisible = canSubmitFromCurrentState && hasUnsubmittedChanges;
-      PressEnterVisibilityChanged?.Invoke(enterVisible);
+      if (lastReportedEnterVisibility != enterVisible)
+      {
+        lastReportedEnterVisibility = enterVisible;
+        PressEnterVisibilityChanged?.Invoke(enterVisible);
+      }
     }
 
     // Leaves Query / Filter / Choice mode through the same cleanup path
@@ -1601,20 +1629,24 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     // makes the previous result set current again without a new search.
     private bool HasCurrentSearchResults =>
       searchResultsAvailable &&
-      string.Equals(
-          wholeQueryWithCommas,
-          lastSubmittedSearch,
-          StringComparison.Ordinal);
+      !HasUnsubmittedSearchChanges();
 
     public bool SearchResultsAvailable => HasCurrentSearchResults;
 
     private bool HasSearchCriteria()
     {
-      string[] parts = wholeQueryWithCommas.Split(',');
-
       // Phrase plus book/chapter/verse/testament are the fields that
       // actually identify content. Language/order/case alone do not.
-      return parts.Take(5).Any(part => !string.IsNullOrWhiteSpace(part));
+      if (!string.IsNullOrWhiteSpace(searchQuery))
+        return true;
+
+      for (int i = 0; i < 4; i++)
+      {
+        if (!string.IsNullOrWhiteSpace(searchFilterFields[i]))
+          return true;
+      }
+
+      return false;
     }
 
     private void FoundTheSearchedVerse()
@@ -1716,14 +1748,12 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       if (fieldIndex < 1)
         return false;
 
-      string[] parts = wholeQueryWithCommas.Split(',');
-      if (parts.Length != 8)
-        return false;
+      int filterIndex = fieldIndex - 1;
 
       switch (fieldIndex)
       {
         case 5: // Tagalog -> English -> current translation -> Tagalog
-          parts[fieldIndex] = parts[fieldIndex] switch
+          searchFilterFields[filterIndex] = searchFilterFields[filterIndex] switch
           {
             "lt" => "le",
             "le" => "lc",
@@ -1731,24 +1761,23 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
           };
           break;
         case 6: // Strict <-> Any
-          parts[fieldIndex] = string.Equals(parts[fieldIndex], "oa", StringComparison.OrdinalIgnoreCase)
+          searchFilterFields[filterIndex] = string.Equals(searchFilterFields[filterIndex], "oa", StringComparison.OrdinalIgnoreCase)
             ? "os"
             : "oa";
           break;
         case 7: // Match-case False <-> True
-          parts[fieldIndex] = string.Equals(parts[fieldIndex], "mt", StringComparison.OrdinalIgnoreCase)
+          searchFilterFields[filterIndex] = string.Equals(searchFilterFields[filterIndex], "mt", StringComparison.OrdinalIgnoreCase)
             ? "mf"
             : "mt";
           break;
         default:
-          if (string.IsNullOrEmpty(parts[fieldIndex]))
+          if (string.IsNullOrEmpty(searchFilterFields[filterIndex]))
             return false;
-          parts[fieldIndex] = string.Empty;
+          searchFilterFields[filterIndex] = string.Empty;
           break;
       }
 
-      wholeQueryWithCommas = string.Join(',', parts);
-      searchQuery = parts[0];
+      InvalidateSearchDraftCache();
       state = State.Filter;
       parseState = ParseState.Start;
       commandBuffer = string.Empty;
@@ -1761,7 +1790,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
       return true;
     }
 
-    public string CurrentSearchDraft => wholeQueryWithCommas;
+    public string CurrentSearchDraft => SerializeSearchDraft();
 
     /// <summary>Whether the current search draft is complete enough to run without Enter.</summary>
     public bool CanRunSearchImmediately =>
@@ -1771,7 +1800,7 @@ public List<KeyValuePair<char, int>> GetMovementQuantifierOptions()
     /// <summary>Marks the current draft as the source of the live result set.</summary>
     public void MarkInstantSearchCompleted()
     {
-      lastSubmittedSearch = wholeQueryWithCommas;
+      MarkCurrentSearchSubmitted();
       NotifySearchDraftVisibilityChanged();
     }
 

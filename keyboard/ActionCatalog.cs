@@ -12,6 +12,10 @@ namespace navigationshurely.keyboard;
 public sealed class ActionCatalog
 {
     private readonly Dictionary<ActionId, ActionDefinition> _definitions;
+    private readonly IReadOnlyList<KeyValuePair<char, int>> _movementQuantifierOptions;
+    private readonly IReadOnlyList<KeyValuePair<char, int>> _movementQuantifierOptionsWithFast;
+    private readonly IReadOnlyList<(ActionId ActionId, int Quantity, bool IsFastQuantifier)> _movementQuantifierActions;
+    private readonly IReadOnlyList<(ActionId ActionId, int Quantity, bool IsFastQuantifier)> _movementQuantifierActionsWithFast;
 
     private static readonly KeyValuePair<char, int>[] RegularQuantifierKeys =
     [
@@ -45,6 +49,14 @@ public sealed class ActionCatalog
             if (!_definitions.TryAdd(definition.Id, definition))
                 throw new ArgumentException($"Duplicate action identifier '{definition.Id}'.", nameof(definitions));
         }
+
+        // These lists describe the immutable action catalogue, not the current
+        // navigation state. Build the two variants once rather than enumerating,
+        // sorting and allocating them whenever the hints panel is refreshed.
+        _movementQuantifierOptions = Array.AsReadOnly(BuildMovementQuantifierOptions(includeFast: false));
+        _movementQuantifierOptionsWithFast = Array.AsReadOnly(BuildMovementQuantifierOptions(includeFast: true));
+        _movementQuantifierActions = Array.AsReadOnly(BuildMovementQuantifierActions(includeFast: false));
+        _movementQuantifierActionsWithFast = Array.AsReadOnly(BuildMovementQuantifierActions(includeFast: true));
     }
 
     public bool TryGet(ActionId id, out ActionDefinition? definition) =>
@@ -76,7 +88,10 @@ public sealed class ActionCatalog
     /// list. Their aliases and values live here alongside the semantic action
     /// definitions, rather than in Linguist's character parser.
     /// </summary>
-    public IReadOnlyList<KeyValuePair<char, int>> GetMovementQuantifierOptions(bool includeFast)
+    public IReadOnlyList<KeyValuePair<char, int>> GetMovementQuantifierOptions(bool includeFast) =>
+        includeFast ? _movementQuantifierOptionsWithFast : _movementQuantifierOptions;
+
+    private static KeyValuePair<char, int>[] BuildMovementQuantifierOptions(bool includeFast)
     {
         IEnumerable<KeyValuePair<char, int>> options = includeFast
             ? RegularQuantifierKeys.Where(pair => pair.Value > 0)
@@ -93,7 +108,11 @@ public sealed class ActionCatalog
     /// rather than by the parser's legacy character aliases.
     /// </summary>
     public IReadOnlyList<(ActionId ActionId, int Quantity, bool IsFastQuantifier)>
-        GetMovementQuantifierActions(bool includeFast)
+        GetMovementQuantifierActions(bool includeFast) =>
+            includeFast ? _movementQuantifierActionsWithFast : _movementQuantifierActions;
+
+    private (ActionId ActionId, int Quantity, bool IsFastQuantifier)[]
+        BuildMovementQuantifierActions(bool includeFast)
     {
         var options = new List<(ActionId ActionId, int Quantity, bool IsFastQuantifier)>();
 

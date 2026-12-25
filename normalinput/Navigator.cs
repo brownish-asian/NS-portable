@@ -29,6 +29,26 @@ public class Navigator
     // The original null state made an early Enter in Choice mode crash.
     private List<Verse> locatedVerses = new();
     private List<Verse> filteringListedVerses = new();
+    private List<Verse>? filteredSourceResults;
+    private string lastAppliedSearchPortion = string.Empty;
+    private readonly record struct SearchFilterDisplayKey(
+        int? BookId,
+        int? Chapter,
+        int? Verse,
+        Testament? Testament,
+        bool UseCurrentTranslation,
+        int TranslationId,
+        SearchMode SearchMode,
+        bool CaseSensitive,
+        int ActiveTranslation);
+    private SearchFilterDisplayKey? _activeSearchFiltersKey;
+    private IReadOnlyList<string>? _activeSearchFiltersCache;
+    private const int AliasSuggestionCacheCapacity = 16;
+    private readonly Dictionary<(string Prefix, int TranslationNumber), LinkedListNode<AliasSuggestionCacheEntry>> _aliasSuggestionCache = new();
+    private readonly LinkedList<AliasSuggestionCacheEntry> _aliasSuggestionCacheLru = new();
+    private sealed record AliasSuggestionCacheEntry(
+        (string Prefix, int TranslationNumber) Key,
+        IReadOnlyList<AliasSuggestion> Suggestions);
     private int choiceVerseIndex = 0;
     private Verse? selectedSearchVerse;
     private long searchResultsVersion;
@@ -451,6 +471,8 @@ public class Navigator
         locatedVerses = _database.Search(request);
         filteringListedVerses = locatedVerses;
         searchPortion = string.Empty;
+        filteredSourceResults = locatedVerses;
+        lastAppliedSearchPortion = string.Empty;
         choiceVerseIndex = 0;
         unchecked { searchResultsVersion++; }
 
@@ -531,15 +553,32 @@ public class Navigator
             // same formatted reference as Verse.ToString(), but match in a stack
             // buffer so a broad result set does not allocate one string per row
             // for every character typed.
+            // A longer substring filter can only retain rows that matched the
+            // preceding substring. Scan that smaller candidate set instead
+            // of revisiting the original search result list on each character.
+            // Shortening/replacing the filter or replacing the result source
+            // naturally falls back to the complete unfiltered collection.
+            bool extendsPreviousFilter =
+                ReferenceEquals(filteredSourceResults, locatedVerses) &&
+                searchPortion.Length > lastAppliedSearchPortion.Length &&
+                searchPortion.StartsWith(lastAppliedSearchPortion, StringComparison.OrdinalIgnoreCase);
+
+            IReadOnlyList<Verse> candidates = extendsPreviousFilter
+                ? filteringListedVerses
+                : locatedVerses;
+
             int translationNumber = _database.TranslationNumber();
             var filtered = new List<Verse>();
-            foreach (Verse verse in locatedVerses)
+            foreach (Verse verse in candidates)
             {
                 if (verse.ReferenceContains(searchPortion, translationNumber))
                     filtered.Add(verse);
             }
             filteringListedVerses = filtered;
         }
+
+        filteredSourceResults = locatedVerses;
+        lastAppliedSearchPortion = searchPortion;
 
         choiceVerseIndex = 0;
         SetSelectedSearchVerse(
@@ -841,97 +880,119 @@ public class Navigator
     // SEARCH FILTER DISPLAYS
     // =========================================================
 
-    public List<string> GetActiveSearchFilters()
+    public IReadOnlyList<string> GetActiveSearchFilters()
     {
-        List<string> filters = new();
+        int translationNumber = _database.TranslationNumber();
+        SearchRequest? request = userRequest;
+        SearchFilterDisplayKey key = new(
+            request?.BookId,
+            request?.Chapter,
+            request?.Verse,
+            request?.Testament,
+            request?.UseCurrentTranslation ?? false,
+            request?.TranslationId ?? TagalogTranslationId,
+            request?.SearchMode ?? SearchMode.StrictOrder,
+            request?.CaseSensitive ?? false,
+            translationNumber);
 
-        // Search mode opens with its filter strip visible before the first
-        // search. Defaults are Tagalog, strict ordering and case-insensitive.
-        SearchRequest request = userRequest ?? new SearchRequest
-        {
-            TranslationId = TagalogTranslationId,
-            SearchMode = SearchMode.StrictOrder,
-            CaseSensitive = false
-        };
+        // SearchRequest is replaced while the user edits the phrase. Filter
+        // labels do not depend on that phrase, so key on the fields actually
+        // displayed rather than request-object identity. This keeps the same
+        // chip objects across ordinary query-character updates.
+        if (_activeSearchFiltersCache is not null && _activeSearchFiltersKey == key)
+            return _activeSearchFiltersCache;
 
-        if (request.BookId.HasValue)
-        {
-            filters.Add(
-                $"Book: {Verse.GetBookTitle(
-                    request.BookId.Value,
-                    _database.TranslationNumber())}"
-            );
-        }
-
-        if (request.Chapter.HasValue)
-        {
-            filters.Add(
-                $"Chapter: {request.Chapter.Value}"
-            );
-        }
-
-        if (request.Verse.HasValue)
+        List<string> filters = new(7);
+        if (key.BookId.HasValue)
         {
             filters.Add(
-                $"Verse: {request.Verse.Value}"
-            );
+                $"Book: {Verse.GetBookTitle(key.BookId.Value, translationNumber)}");
         }
 
-        if (request.Testament.HasValue)
+        if (key.Chapter.HasValue)
+            filters.Add($"Chapter: {key.Chapter.Value}");
+
+        if (key.Verse.HasValue)
+            filters.Add($"Verse: {key.Verse.Value}");
+
+        if (key.Testament.HasValue)
         {
-            filters.Add(
-                request.Testament.Value == Testament.Old
-                    ? "Testament: Old"
-                    : "Testament: New"
-            );
+            filters.Add(key.Testament.Value == Testament.Old
+                ? "Testament: Old"
+                : "Testament: New");
         }
-        filters.Add(request.UseCurrentTranslation
+
+        filters.Add(key.UseCurrentTranslation
             ? $"Language: Current ({_database.TranslationName()})"
-            : request.TranslationId switch
+            : key.TranslationId switch
             {
                 TagalogTranslationId => "Language: Tagalog",
                 EnglishTranslationId => "Language: English",
                 _ => "Language: Unsupported"
             });
 
-        filters.Add(
-            request.SearchMode switch
-            {
-                SearchMode.AnyOrder => "Order: Any",
-                SearchMode.StrictOrder => "Order: Strict",
-                _ => $"Order: {request.SearchMode}"
-            }
-        );
+        filters.Add(key.SearchMode switch
+        {
+            SearchMode.AnyOrder => "Order: Any",
+            SearchMode.StrictOrder => "Order: Strict",
+            _ => $"Order: {key.SearchMode}"
+        });
 
-        filters.Add(
-            request.CaseSensitive
-            ? "Match-case: True"
-            : "Match-case: False"
-            );
-        return filters;
+        filters.Add(key.CaseSensitive ? "Match-case: True" : "Match-case: False");
+
+        IReadOnlyList<string> cachedFilters = Array.AsReadOnly(filters.ToArray());
+        _activeSearchFiltersKey = key;
+        _activeSearchFiltersCache = cachedFilters;
+        return cachedFilters;
     }
 
-    public List<AliasSuggestion> GetAliasSuggestions(string prefix)
+    public IReadOnlyList<AliasSuggestion> GetAliasSuggestions(string prefix)
     {
-        return _aliasCatalog.FindMatches(prefix)
-            .Select(pair =>
+        int translationNumber = _database.TranslationNumber();
+        string normalizedPrefix = prefix.Trim().ToLowerInvariant();
+        var key = (normalizedPrefix, translationNumber);
+        if (_aliasSuggestionCache.TryGetValue(key, out LinkedListNode<AliasSuggestionCacheEntry>? cached))
+        {
+            _aliasSuggestionCacheLru.Remove(cached);
+            _aliasSuggestionCacheLru.AddFirst(cached);
+            return cached.Value.Suggestions;
+        }
+
+        List<AliasSuggestion> suggestions = new();
+        foreach (KeyValuePair<string, int> pair in _aliasCatalog.FindMatches(normalizedPrefix))
+        {
+            int book = pair.Value / 1_000_000;
+            int chapter = (pair.Value / 1_000) % 1_000;
+            int verseNumber = pair.Value % 1_000;
+            string bookTitle = Verse.GetBookTitle(book, translationNumber);
+
+            suggestions.Add(new AliasSuggestion
             {
-                int book = pair.Value / 1_000_000;
-                int chapter = (pair.Value / 1_000) % 1_000;
-                int verseNumber = pair.Value % 1_000;
+                Alias = pair.Key,
+                VerseTitle = $"{bookTitle} {chapter}:{verseNumber}"
+            });
+        }
 
-                string bookTitle = Verse.GetBookTitle(
-                    book,
-                    _database.TranslationNumber());
+        IReadOnlyList<AliasSuggestion> result = Array.AsReadOnly(suggestions.ToArray());
+        var entry = new AliasSuggestionCacheEntry(key, result);
+        LinkedListNode<AliasSuggestionCacheEntry> node = _aliasSuggestionCacheLru.AddFirst(entry);
+        _aliasSuggestionCache.Add(key, node);
 
-                return new AliasSuggestion
-                {
-                    Alias = pair.Key,
+        if (_aliasSuggestionCache.Count > AliasSuggestionCacheCapacity)
+        {
+            LinkedListNode<AliasSuggestionCacheEntry> oldest = _aliasSuggestionCacheLru.Last!;
+            _aliasSuggestionCacheLru.RemoveLast();
+            _aliasSuggestionCache.Remove(oldest.Value.Key);
+        }
 
-                    VerseTitle = $"{bookTitle} {chapter}:{verseNumber}"
-                };
-            })
-            .ToList();
+        return result;
+    }
+
+    /// <summary>Clears display suggestions after the alias catalogue changes.</summary>
+    public void InvalidateAliasSuggestionCache()
+    {
+        _aliasSuggestionCache.Clear();
+        _aliasSuggestionCacheLru.Clear();
     }
 
     public string AliasForCurrentVerse()
@@ -1298,6 +1359,7 @@ public class Navigator
         // ;x remains the dedicated English/Tagalog toggle. VerseData carries
         // both built-in strings, so no verse-content reload is required here.
         _database.ChangeTranslation();
+        InvalidateAliasSuggestionCache();
 
         // Search results are constrained to coordinates present in the
         // displayed translation. Refresh that intersection after the toggle,
