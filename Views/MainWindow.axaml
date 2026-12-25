@@ -13,9 +13,9 @@
     d:DesignHeight="450"
     d:DesignWidth="800"
     x:DataType="vm:MainViewModel"
+    CanResize="False"
     Focusable="True"
     Icon="/Assets/avalonia-logo.ico"
-    CanResize="False"
     WindowDecorations="None"
     WindowState="Maximized"
     mc:Ignorable="d">
@@ -581,8 +581,7 @@
                                 Cursor="Hand"
                                 IsVisible="{Binding SemicolonCommandIsVisible}"
                                 PointerReleased="GuidedModeBox_PointerReleased"
-                                Tag="S"
-                                ToolTip.Tip="Select Semicolon mode">
+                                Tag="S">
                                 <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
                                     <TextBlock
                                         Margin="0,0,4,0"
@@ -626,8 +625,7 @@
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="B"
-                                        ToolTip.Tip="Select Book mode">
+                                        Tag="B">
 
                                         <TextBlock
                                             x:Name="bsBox"
@@ -651,8 +649,7 @@
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="C"
-                                        ToolTip.Tip="Select Chapter mode">
+                                        Tag="C">
 
                                         <TextBlock
                                             x:Name="csBox"
@@ -676,8 +673,7 @@
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="V"
-                                        ToolTip.Tip="Select Verse mode">
+                                        Tag="V">
 
                                         <TextBlock
                                             x:Name="vsBox"
@@ -707,14 +703,13 @@
                                         Grid.Column="0"
                                         Margin="2"
                                         Padding="2"
+                                        Background="Transparent"
                                         BorderBrush="{Binding BookReferenceBorderBrush}"
                                         BorderThickness="2"
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="B"
-                                        ToolTip.Tip="Select Book mode">
-
+                                        Tag="B">
                                         <TextBlock
                                             x:Name="guidedBookBox"
                                             Classes="guidedHudBufferText"
@@ -728,14 +723,13 @@
                                         Grid.Column="1"
                                         Margin="2"
                                         Padding="2"
+                                        Background="Transparent"
                                         BorderBrush="{Binding ChapterReferenceBorderBrush}"
                                         BorderThickness="2"
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="C"
-                                        ToolTip.Tip="Select Chapter mode">
-
+                                        Tag="C">
                                         <TextBlock
                                             x:Name="guidedChapterBox"
                                             Classes="guidedHudBufferText"
@@ -749,9 +743,13 @@
                                         Grid.Column="2"
                                         Margin="2"
                                         Padding="2"
+                                        Background="Transparent"
                                         BorderBrush="#20FFFFFF"
                                         BorderThickness="2"
-                                        CornerRadius="4">
+                                        CornerRadius="4"
+                                        Cursor="Hand"
+                                        PointerReleased="GuidedModeBox_PointerReleased"
+                                        Tag="S">
 
                                         <TextBlock
                                             x:Name="semiColonBox"
@@ -770,13 +768,13 @@
                                         Grid.Column="3"
                                         Margin="2"
                                         Padding="2"
+                                        Background="Transparent"
                                         BorderBrush="{Binding VerseReferenceBorderBrush}"
                                         BorderThickness="2"
                                         CornerRadius="4"
                                         Cursor="Hand"
                                         PointerReleased="GuidedModeBox_PointerReleased"
-                                        Tag="V"
-                                        ToolTip.Tip="Select Verse mode">
+                                        Tag="V">
 
                                         <TextBlock
                                             x:Name="guidedVerseBox"

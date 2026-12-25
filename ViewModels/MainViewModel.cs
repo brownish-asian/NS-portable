@@ -2242,10 +2242,7 @@ public partial class MainViewModel : ViewModelBase
             fittedFontSize = low;
             AddCachedVerseFontSize(cacheKey, fittedFontSize);
         }
-        // The cache stores the unadjusted fit. Applying the current manual
-        // adjustment here keeps the same result as a fresh measurement.
 
-        // Assign to the generated PascalCase property ONCE -> updates UI cleanly.
         VerseSize = Math.Clamp(
             fittedFontSize + VerseFontSizeAdjustment,
             MinVerseFontSize,
