@@ -266,7 +266,7 @@ public sealed class ActionCatalog
         ];
         Context[] helpContexts = [Context.HelpWindow, Context.HelpWindowSecondG];
 
-        // Navigation hints are only relevant in the three Bible navigation
+        // Navigation hints are only relevant in the four normal navigation
         // modes. Keeping this binding out of MainApplication lets '?' remain
         // ordinary text in every Search context.
         Add(ActionIds.ToggleHints, "Toggle navigation hints", ActionCategory.Application, false,
@@ -276,7 +276,12 @@ public sealed class ActionCatalog
                 Context.MainChapterStart,
                 Context.MainChapterQuantifier,
                 Context.MainVerseStart,
-                Context.MainVerseQuantifier
+                Context.MainVerseQuantifier,
+                Context.MainSemicolonStart,
+                Context.MainSemicolonAlias,
+                Context.MainSemicolonCopyPending,
+                Context.MainSemicolonMarkPending,
+                Context.MainMarkTeleportPending
             ], "Shift+OemQuestion");
         Add(ActionIds.OpenTerminal, "Open the admin terminal", ActionCategory.Application, true,
             [Context.MainApplication], "Ctrl+T");

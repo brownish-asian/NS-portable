@@ -371,6 +371,7 @@ namespace navigationshurely.data
             ["iiss"] = 23026003,
             ["addm"] = 23030018,
             ["amnk"] = 23033006,
+            ["issa"] = 23034016,
             ["iaia"] = 23040001,
             ["mkmp"] = 23040002,
             ["atni"] = 23040003,

@@ -130,6 +130,8 @@ public class Manager
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
         _globalUiVisible = visible;
+        if (!visible)
+            ClearNavigationHintCaches();
         UpdateList();
     }
 
@@ -195,6 +197,14 @@ public class Manager
 
     private void RebuildLists()
     {
+        // Once disabled hints have been cleared, ordinary B/C/V/S navigation
+        // has no auxiliary-list work to do. Keep this guard here (rather than
+        // only in UpdateList) so batched parser events take the same fast path.
+        // With visible UI, search and bookmark views intentionally bypass
+        // this guard because they own real result/data lists.
+        if (CanSkipNavigationHintRebuild())
+            return;
+
         State currentState = _linguist.getState();
         bool viewStateChanged =
             !_hasObservedViewState ||
@@ -207,8 +217,10 @@ public class Manager
         // Match WPF: Guided search displays results as soon as they are
         // available, while Classic search displays them after entering Choice.
         // Navigation hints are intentionally not part of this condition, so
-        // turning them off never hides or clears a search-results list.
+        // turning them off never hides or clears search results. The global
+        // visibility switch still suppresses the auxiliary result surface.
         bool showSearchResults =
+            _globalUiVisible &&
             _searchUiRequestedVisible &&
             _linguist.SearchResultsAvailable &&
             (_isGuidedLayout || currentState == State.Choice);
@@ -233,7 +245,7 @@ public class Manager
             _lastSearchResultsSource = results;
             rightItemCount = results.Count;
         }
-        else if (!_searchUiRequestedVisible && _marksVisible)
+        else if (_globalUiVisible && !_searchUiRequestedVisible && _marksVisible)
         {
             int bookmarkVersion = _navigator.BookmarkVersion;
             int translationNumber = _database.TranslationNumber();
@@ -276,7 +288,11 @@ public class Manager
             _lastBookmarkTranslationNumber = translationNumber;
             rightItemCount = Items.Count;
         }
-        else if (!_searchUiRequestedVisible && !_marksVisible && _optionsVisible)
+        else if (!_searchUiRequestedVisible &&
+                 !_marksVisible &&
+                 _globalUiVisible &&
+                 _optionsVisible &&
+                 IsNavigationHintState(currentState))
         {
             NavigationOptionsCacheKey key = new(
                 currentState,
@@ -317,10 +333,12 @@ public class Manager
         // when that mode currently has no rows. Search results are stricter:
         // they must belong to the current submitted draft and have rows.
         bool showNavigationOptions =
+            _globalUiVisible &&
             _optionsVisible &&
+            IsNavigationHintState(currentState) &&
             (IsChapterOrVerseMode(currentState) ||
-             _linguist.BookAliasSuggestionPrefix() != null ||
-             _linguist.AliasSuggestionPrefix() != null);
+             (currentState == State.B && _linguist.BookAliasSuggestionPrefix() != null) ||
+             (currentState == State.S && _linguist.AliasSuggestionPrefix() != null));
 
         bool newVisibility =
             _globalUiVisible &&
@@ -542,6 +560,34 @@ public class Manager
     private static bool IsChapterOrVerseMode(State currentState) =>
         currentState == State.C || currentState == State.V;
 
+    private static bool IsNavigationHintState(State currentState) =>
+        currentState is State.B or State.C or State.V or State.S;
+
+    private bool CanSkipNavigationHintRebuild()
+    {
+        // The global visibility switch suppresses every auxiliary list. Once
+        // those sources have been cleared, no list work is required until the
+        // user restores visibility. With global UI on, this fast path is
+        // limited to normal navigation while navigation hints are disabled.
+        bool noMaterializedLists =
+            _lastRightListMode == RightListMode.None &&
+            Items.Count == 0 &&
+            !Visibility &&
+            BottomItems.Count == 0 &&
+            !BottomVisibility;
+
+        if (!noMaterializedLists)
+            return false;
+
+        if (!_globalUiVisible)
+            return true;
+
+        return !_optionsVisible &&
+            !_searchUiRequestedVisible &&
+            !_marksVisible &&
+            IsNavigationHintState(_linguist.getState());
+    }
+
     // =========================================================
     // EXTERNAL SETTINGS
     // =========================================================
@@ -552,7 +598,29 @@ public class Manager
             return;
 
         _optionsVisible = visible;
+
+        // Navigation hints are presentation-only. When they are switched off,
+        // release their materialized rows and caches instead of merely hiding
+        // the controls that display them. Search results, search filters and
+        // bookmarks have separate paths and are deliberately left untouched.
+        if (!visible)
+            ClearNavigationHintCaches();
+
         UpdateList();
+    }
+
+    private void ClearNavigationHintCaches()
+    {
+        _navigationOptionsCacheKey = null;
+        _navigationOptionsCache = null;
+        _movementEnderCacheKey = null;
+        _movementEnderCache = null;
+        _shortcutCache.Clear();
+
+        // Semicolon-alias suggestions are display data only. Linguist keeps
+        // its own parser/prefix validation, so clearing this cache cannot
+        // change which navigation commands are accepted.
+        _navigator.InvalidateAliasSuggestionCache();
     }
 
     public void SetGuidedLayout(bool isGuidedLayout)

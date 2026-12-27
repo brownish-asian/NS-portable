@@ -149,6 +149,8 @@ public partial class MainViewModel : ViewModelBase
         Context Context,
         State State,
         bool SearchVisible,
+        bool NavigationHintsVisible,
+        bool GlobalUiVisible,
         Map ActiveMap);
     private KeyboardInstructionKey? _lastKeyboardInstructionKey;
 
@@ -859,7 +861,13 @@ public partial class MainViewModel : ViewModelBase
     private void ToggleNavigationHints()
     {
         _optionsVisible = !_optionsVisible;
+        if (!_optionsVisible)
+        {
+            _shortcutLabelCache.Clear();
+            _lastKeyboardInstructionKey = null;
+        }
         _manager.SetOptionsVisible(_optionsVisible);
+        UpdateSearchHintsAndPromptVisibility();
         SaveSettings();
     }
 
@@ -1236,6 +1244,11 @@ public partial class MainViewModel : ViewModelBase
     private void OnGlobalUiVisibilityChanged(bool visible)
     {
         GlobalUiVisible = visible;
+        if (!visible)
+        {
+            _shortcutLabelCache.Clear();
+            _lastKeyboardInstructionKey = null;
+        }
         UpdateSearchHintsAndPromptVisibility();
         UpdateSearchVisualState();
     }
@@ -1701,7 +1714,22 @@ public partial class MainViewModel : ViewModelBase
         SearchSummaryIsVisible =
             GlobalUiVisible && SearchUiRequestedVisible &&
             !string.IsNullOrWhiteSpace(SearchSummaryText);
-        HintsAreVisible = GlobalUiVisible;
+        // Navigation instructions follow the navigation-hints setting, while
+        // Search keeps its own exit/refresh instructions independently.
+        HintsAreVisible = GlobalUiVisible && (SearchUiRequestedVisible || _optionsVisible);
+
+        // This is the common path while the user is navigating with hints
+        // disabled. Clear any previous text once, then avoid calling the hint
+        // builder on every verse/command update. Search keeps its own path.
+        if (!HintsAreVisible)
+        {
+            if (!string.IsNullOrEmpty(HintTextOne))
+                HintTextOne = string.Empty;
+            if (!string.IsNullOrEmpty(SearchRefreshPromptText))
+                SearchRefreshPromptText = string.Empty;
+            _lastKeyboardInstructionKey = null;
+            return;
+        }
 
         UpdateKeyboardInstructionText();
     }
@@ -1717,12 +1745,38 @@ public partial class MainViewModel : ViewModelBase
 
     private void UpdateKeyboardInstructionText()
     {
-        Context currentContext = _linguist.GetKeyboardContext();
+        // Do not resolve contexts, look up configured gestures or format hint
+        // strings while the global UI is hidden.
+        if (!GlobalUiVisible)
+        {
+            HintTextOne = string.Empty;
+            SearchRefreshPromptText = string.Empty;
+            _lastKeyboardInstructionKey = null;
+            return;
+        }
+
         State navigationState = _linguist.getState();
+        bool showSearchInstructions = SearchUiRequestedVisible;
+
+        // In B/C/V/S, disabling navigation hints bypasses all hint-string
+        // generation. Search instructions are intentionally independent.
+        if (!showSearchInstructions &&
+            !_optionsVisible &&
+            navigationState is State.B or State.C or State.V or State.S)
+        {
+            HintTextOne = string.Empty;
+            SearchRefreshPromptText = string.Empty;
+            _lastKeyboardInstructionKey = null;
+            return;
+        }
+
+        Context currentContext = _linguist.GetKeyboardContext();
         KeyboardInstructionKey instructionKey = new(
             currentContext,
             navigationState,
-            SearchUiRequestedVisible,
+            showSearchInstructions,
+            _optionsVisible,
+            GlobalUiVisible,
             _keyboardMapService.ActiveMap);
 
         // The instruction text depends on mode/context and the effective map,
@@ -1732,7 +1786,7 @@ public partial class MainViewModel : ViewModelBase
 
         _lastKeyboardInstructionKey = instructionKey;
 
-        if (SearchUiRequestedVisible)
+        if (showSearchInstructions)
         {
             string exitShortcut = GetShortcutLabel(new ActionId(ActionIds.SearchExit), currentContext);
             HintTextOne = string.IsNullOrWhiteSpace(exitShortcut)
@@ -1772,10 +1826,17 @@ public partial class MainViewModel : ViewModelBase
             HintTextOne = absoluteHint + helpHint;
         }
 
-        string submitShortcut = GetShortcutLabel(new ActionId(ActionIds.SearchSubmit), currentContext);
-        SearchRefreshPromptText = string.IsNullOrWhiteSpace(submitShortcut)
-            ? string.Empty
-            : $"Press [{submitShortcut}] to refresh search";
+        if (showSearchInstructions)
+        {
+            string submitShortcut = GetShortcutLabel(new ActionId(ActionIds.SearchSubmit), currentContext);
+            SearchRefreshPromptText = string.IsNullOrWhiteSpace(submitShortcut)
+                ? string.Empty
+                : $"Press [{submitShortcut}] to refresh search";
+        }
+        else
+        {
+            SearchRefreshPromptText = string.Empty;
+        }
     }
 
     private string GetShortcutLabel(ActionId actionId, Context context)
