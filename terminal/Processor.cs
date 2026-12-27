@@ -46,9 +46,11 @@ public sealed class Processor
     public event Action<bool>? InstantSearchChanged;
     public event Action<bool>? ScrollWheelNavigationChanged;
     public event Action<int>? ScrollSpeedChanged;
+    public event Action<bool>? AutomaticVerseFittingChanged;
     public bool InstantSearchEnabled { get; set; }
     public bool ScrollWheelNavigationEnabled { get; set; }
     public int ScrollSpeed { get; set; } = 1;
+    public bool AutomaticVerseFittingEnabled { get; set; } = true;
 
     public Processor(
         Librarian librarian,
@@ -208,8 +210,31 @@ public sealed class Processor
                 });
             case "scroll": case "scrollwheel": case "scroll-wheel": case "wheel":
                 return ExecuteScroll(args);
+            case "fitting":
+                return ExecuteFitting(args);
             default: return $"{command}: command not found.";
         }
+    }
+
+    private string ExecuteFitting(List<string> args)
+    {
+        if (args.Count == 0 || (args.Count == 1 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase)))
+            return $"Verse fitting: {(AutomaticVerseFittingEnabled ? "auto" : "manual")}.";
+
+        if (args.Count != 1)
+            return "Usage: fitting auto|manual";
+
+        bool enabled;
+        if (args[0].Equals("auto", StringComparison.OrdinalIgnoreCase))
+            enabled = true;
+        else if (args[0].Equals("manual", StringComparison.OrdinalIgnoreCase))
+            enabled = false;
+        else
+            return "Expected auto or manual.";
+
+        AutomaticVerseFittingEnabled = enabled;
+        AutomaticVerseFittingChanged?.Invoke(enabled);
+        return $"Verse fitting set to {(enabled ? "auto" : "manual")}.";
     }
 
     private string ExecuteScroll(List<string> args)
@@ -1028,6 +1053,7 @@ public sealed class Processor
             "Images: design image list|import|pick|paste|cycle|background|remove|background-import|background-pick.",
             "Instant search: instant-search [on|off|toggle|status] (aliases: instantsearch, isearch).",
             "Scroll-wheel navigation: scroll [on|off|toggle|status] | scroll speed [1-20] (aliases: scrollwheel, scroll-wheel, wheel).",
+            "Verse text sizing: fitting [auto|manual|status]. Auto fits each new verse to the verse box; manual skips automatic fitting during navigation. Ctrl+R refits only the current verse; Ctrl+, decreases text size by 2 and Ctrl+. increases it by 2.",
             "Use quotes around arguments containing spaces. Use ; to chain commands and > or >> to redirect output.");
     }
 
@@ -1058,6 +1084,7 @@ public sealed class Processor
             "design" => "list shows profile-owned visuals. add <name> <type> [text] creates one; duplicate <name> <new-name> copies it; remove <name> deletes it; set <name> <property> <value> changes x/left, y/top, width, height, z/zindex, text, foreground/fg, background/fill, border/stroke, borderthickness/stroke-width, corner/cornerradius, fontsize, opacity, shadowcolor, shadowblur, shadowdepth, value, or cycle. Supported types: rectangle, circle/ellipse, triangle, diamond, line, text/textblock, border, scrollview, image, button, textbox, checkbox, radiobutton, label, listbox, combobox, groupbox, progressbar, slider and panel.\nimage list|import|pick|paste|cycle|background|remove|background-import|background-pick manages imported images and profile wallpapers.",
             "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
             "scroll" or "scrollwheel" or "scroll-wheel" or "wheel" => "scroll [on|off|toggle|status]\nscroll speed [1-20]\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Speed is a multiplier from 1 to 20. The older scrollwheel, scroll-wheel and wheel command names remain accepted as aliases.",
+            "fitting" => "fitting [auto|manual|status]\nAuto (the default) fits each new verse to the verse box. Manual skips automatic fitting while verses change, keeping the current size for smooth rapid navigation. Ctrl+R explicitly refits the currently displayed verse without changing the selected fitting mode; in manual mode this is a one-off fit and the resulting size carries to later verses. Ctrl+, decreases the verse font by 2; Ctrl+. increases it by 2. All three shortcuts work in every main navigation and Search parser state.",
             "animate" => "animate list\nLists the active profile's navigation animation rules.\nanimate add <target|all> <trigger|all> <effect> [duration-ms]\nAdds or replaces a rule. Triggers: all, b, c, v, s, query, filter, choice. Effects: fade, pulse, zoom, slide-left, slide-right, bounce, rotate. Duration defaults to 350ms and must be 50-10000ms.\nanimate remove <target> [trigger] (also accepted: clear)\nRemoves a rule for a target, optionally limited to one trigger. Targets: titlebox, translationbox, versebox, frequencybox, aliasbox, modebox, rightlist, bottomlist, guidedhud, guidedsearchbox, bufferbox, all, or a custom design name.",
             "alias" => "alias this <four-letter-alias> (or alias <four-letter-alias>)\nAssigns the alias to the currently displayed verse after a separate y/n confirmation.\nalias remove <four-letter-alias>\nRemoves an existing alias after confirmation. Requires verified administrator privilege. The four-letter alias must use lowercase a-z.",
             _ => $"No manual entry for '{args[0]}'."

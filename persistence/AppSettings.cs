@@ -29,6 +29,15 @@ public sealed class AppSettings
     /// <summary>Allows the mouse wheel to navigate the current B/C/V mode.</summary>
     public bool ScrollWheelNavigationEnabled { get; set; }
 
+    /// <summary>Whether verse text is automatically fitted to the verse box.</summary>
+    public bool AutomaticVerseFittingEnabled { get; set; } = true;
+
+    /// <summary>Last manually selected verse font size, used while fitting is manual.</summary>
+    public double LastManualVerseFontSize { get; set; } = 90;
+
+    /// <summary>Manual size adjustment applied on top of automatic fit results.</summary>
+    public double VerseFontSizeAdjustment { get; set; }
+
     /// <summary>Multiplier applied to mouse-wheel Bible navigation steps (1-20).</summary>
     public int ScrollSpeed { get; set; } = 1;
 

@@ -60,6 +60,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
     public event Action<bool>? InstantSearchChanged;
     public event Action<bool>? ScrollWheelNavigationChanged;
     public event Action<int>? ScrollSpeedChanged;
+    public event Action<bool>? AutomaticVerseFittingChanged;
 
     public TerminalViewModel(
         ProfileManager profiles,
@@ -74,7 +75,8 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         Action<string, int>? aliasAssignmentHandler = null,
         Action<string>? aliasRemovalHandler = null,
         int scrollSpeed = 1,
-        KeyboardCommandService? keyboardCommandService = null)
+        KeyboardCommandService? keyboardCommandService = null,
+        bool automaticVerseFittingEnabled = true)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
@@ -84,6 +86,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
             InstantSearchEnabled = instantSearchEnabled,
             ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled,
             ScrollSpeed = Math.Clamp(scrollSpeed, 1, 20),
+            AutomaticVerseFittingEnabled = automaticVerseFittingEnabled,
             AdminPrivilegeCheck = adminPrivilegeCheck,
             CurrentVerseReferenceProvider = currentVerseReferenceProvider,
             VerseReferenceFormatter = verseReferenceFormatter,
@@ -105,6 +108,7 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         _processor.InstantSearchChanged += value => InstantSearchChanged?.Invoke(value);
         _processor.ScrollWheelNavigationChanged += value => ScrollWheelNavigationChanged?.Invoke(value);
         _processor.ScrollSpeedChanged += value => ScrollSpeedChanged?.Invoke(value);
+        _processor.AutomaticVerseFittingChanged += value => AutomaticVerseFittingChanged?.Invoke(value);
         _processor.AdminSecurityCommandRequested += _securitySession.Begin;
         _securitySession.PromptChanged += OnSecurityPromptChanged;
         _securitySession.Response += _session.AddResponse;

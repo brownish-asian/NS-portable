@@ -30,6 +30,7 @@ public partial class MainViewModel : ViewModelBase
     private const double MaxVerseFontSize = 90;
     private const double MinVerseFontSize = 30;
     private const double MaxManualVerseFontSize = 150;
+    private const double MinManualVerseFontSize = 5;
     private const double VerseFontSizeStep = 2;
     private const int VerseMeasurementCacheCapacity = 48;
     private const long BackgroundBitmapCacheBudgetBytes = 32L * 1024 * 1024;
@@ -113,6 +114,7 @@ public partial class MainViewModel : ViewModelBase
     private string? _pendingInstantSearchDraft;
     private bool _instantSearchEnabled;
     private bool _scrollWheelNavigationEnabled;
+    private bool _automaticVerseFittingEnabled = true;
     private int _scrollSpeed = 1;
     private string? _lastInstantSearchDraft;
     private readonly AdminSecurityService _adminSecurityService;
@@ -122,6 +124,7 @@ public partial class MainViewModel : ViewModelBase
 
     private Verse? _lastDisplayedVerse;
     private int _lastDisplayedTranslationNumber = int.MinValue;
+    private double _lastFittedBaseVerseFontSize = MaxVerseFontSize;
     private bool _verseAliasNeedsRefresh = true;
     private GuidedVersePositionKey? _lastGuidedVersePosition;
     private VerseMeasurementKey? _lastAppliedVerseMeasurementKey;
@@ -439,6 +442,15 @@ public partial class MainViewModel : ViewModelBase
         _instantSearchEnabled = savedSettings.InstantSearchEnabled;
         _scrollWheelNavigationEnabled = savedSettings.ScrollWheelNavigationEnabled;
         _scrollSpeed = Math.Clamp(savedSettings.ScrollSpeed, 1, 20);
+        _automaticVerseFittingEnabled = savedSettings.AutomaticVerseFittingEnabled;
+        VerseSize = Math.Clamp(
+            double.IsFinite(savedSettings.LastManualVerseFontSize) ? savedSettings.LastManualVerseFontSize : MaxVerseFontSize,
+            MinManualVerseFontSize,
+            MaxManualVerseFontSize);
+        VerseFontSizeAdjustment = Math.Clamp(
+            double.IsFinite(savedSettings.VerseFontSizeAdjustment) ? savedSettings.VerseFontSizeAdjustment : 0,
+            MinVerseFontSize - MaxVerseFontSize,
+            MaxManualVerseFontSize - MinVerseFontSize);
         _appSettings.ScrollSpeed = _scrollSpeed;
 
         // Terminal storage is independent of Bible preferences. The profile store
@@ -539,16 +551,19 @@ public partial class MainViewModel : ViewModelBase
             aliasAssignmentHandler: AssignAlias,
             aliasRemovalHandler: RemoveAlias,
             scrollSpeed: _scrollSpeed,
-            keyboardCommandService: _keyboardCommandService);
+            keyboardCommandService: _keyboardCommandService,
+            automaticVerseFittingEnabled: _automaticVerseFittingEnabled);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
         terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
         terminal.ScrollSpeedChanged += SetScrollSpeed;
+        terminal.AutomaticVerseFittingChanged += SetAutomaticVerseFittingEnabled;
         return terminal;
     }
 
     public bool InstantSearchEnabled => _instantSearchEnabled;
     public bool ScrollWheelNavigationEnabled => _scrollWheelNavigationEnabled;
     public int ScrollSpeed => _scrollSpeed;
+    public bool AutomaticVerseFittingEnabled => _automaticVerseFittingEnabled;
     public MapService KeyboardMapService => _keyboardMapService;
 
     /// <summary>
@@ -786,6 +801,24 @@ public partial class MainViewModel : ViewModelBase
                 return;
             }
 
+            if (actionId.Value == ActionIds.VerseFontRefit)
+            {
+                RefitCurrentVerseText();
+                return;
+            }
+
+            if (actionId.Value == ActionIds.VerseFontIncrease)
+            {
+                ResizeVerseText(+1);
+                return;
+            }
+
+            if (actionId.Value == ActionIds.VerseFontDecrease)
+            {
+                ResizeVerseText(-1);
+                return;
+            }
+
             if (actionId.Value == ActionIds.ToggleHints)
             {
                 // This action is only bound in the Book, Chapter and Verse
@@ -966,6 +999,32 @@ public partial class MainViewModel : ViewModelBase
         _appSettings.ScrollSpeed = _scrollSpeed;
         OnPropertyChanged(nameof(ScrollSpeed));
         SaveSettings();
+    }
+
+    private void SetAutomaticVerseFittingEnabled(bool enabled)
+    {
+        if (_automaticVerseFittingEnabled == enabled)
+            return;
+
+        _automaticVerseFittingEnabled = enabled;
+        if (enabled)
+        {
+            // Refit the currently displayed verse immediately when returning to
+            // auto mode. Reuse an exact cached result when one is available.
+            _lastAppliedVerseMeasurementKey = null;
+            AdjustVerseFontSize();
+        }
+        else
+        {
+            // Manual mode never consults the measurement cache. Drop its entries
+            // as well, so the inactive fitting subsystem retains no verse data.
+            _verseMeasurementCache.Clear();
+            _verseMeasurementLru.Clear();
+            _lastAppliedVerseMeasurementKey = null;
+        }
+
+        OnPropertyChanged(nameof(AutomaticVerseFittingEnabled));
+        QueueNavigationSettingsSave();
     }
 
     private void SetInstantSearchEnabled(bool enabled)
@@ -1170,7 +1229,8 @@ public partial class MainViewModel : ViewModelBase
         GuidedCommandBackgroundBrush = GetCommandBackground(BufferState);
         UpdateGuidedInterface(BufferText, currentState);
         UpdateSearchHintsAndPromptVisibility();
-        AdjustVerseFontSize();
+        if (_automaticVerseFittingEnabled)
+            AdjustVerseFontSize();
         _manager.UpdateList();
         UpdateSearchVisualState();
     }
@@ -1616,6 +1676,9 @@ public partial class MainViewModel : ViewModelBase
             InstantSearchEnabled = source.InstantSearchEnabled,
             ScrollWheelNavigationEnabled = source.ScrollWheelNavigationEnabled,
             ScrollSpeed = source.ScrollSpeed,
+            AutomaticVerseFittingEnabled = source.AutomaticVerseFittingEnabled,
+            LastManualVerseFontSize = source.LastManualVerseFontSize,
+            VerseFontSizeAdjustment = source.VerseFontSizeAdjustment,
             LastBackgroundAssetName = source.LastBackgroundAssetName,
             LastMarks = source.LastMarks,
             AliasOverrides = source.AliasOverrides,
@@ -1643,6 +1706,9 @@ public partial class MainViewModel : ViewModelBase
             _appSettings.InstantSearchEnabled != _instantSearchEnabled ||
             _appSettings.ScrollWheelNavigationEnabled != _scrollWheelNavigationEnabled ||
             _appSettings.ScrollSpeed != _scrollSpeed ||
+            _appSettings.AutomaticVerseFittingEnabled != _automaticVerseFittingEnabled ||
+            (!_automaticVerseFittingEnabled && Math.Abs(_appSettings.LastManualVerseFontSize - VerseSize) > 0.001) ||
+            Math.Abs(_appSettings.VerseFontSizeAdjustment - VerseFontSizeAdjustment) > 0.001 ||
             !string.Equals(_appSettings.LastBackgroundAssetName, backgroundAssetName, StringComparison.Ordinal);
 
         _appSettings.LastBookNumber = currentVerse.BookId;
@@ -1654,6 +1720,10 @@ public partial class MainViewModel : ViewModelBase
         _appSettings.InstantSearchEnabled = _instantSearchEnabled;
         _appSettings.ScrollWheelNavigationEnabled = _scrollWheelNavigationEnabled;
         _appSettings.ScrollSpeed = _scrollSpeed;
+        _appSettings.AutomaticVerseFittingEnabled = _automaticVerseFittingEnabled;
+        if (!_automaticVerseFittingEnabled)
+            _appSettings.LastManualVerseFontSize = VerseSize;
+        _appSettings.VerseFontSizeAdjustment = VerseFontSizeAdjustment;
         _appSettings.LastBackgroundAssetName = backgroundAssetName;
 
         // Bookmark data is stable across ordinary verse movement. Only rebuild
@@ -2253,7 +2323,56 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private void AdjustVerseFontSize(bool force = false)
+    /// <summary>
+    /// Fits only the currently displayed verse. In manual mode this is an
+    /// explicit, one-off request: subsequent verse changes still skip fitting.
+    /// </summary>
+    private void RefitCurrentVerseText()
+    {
+        _lastAppliedVerseMeasurementKey = null;
+        AdjustVerseFontSize(
+            force: true,
+            applyUserAdjustment: _automaticVerseFittingEnabled);
+
+        // Manual mode intentionally does not retain fitting-cache entries, but
+        // the newly fitted size becomes the manual size carried to later verses.
+        if (!_automaticVerseFittingEnabled)
+            QueueNavigationSettingsSave();
+    }
+
+    private void ResizeVerseText(int direction)
+    {
+        if (direction == 0)
+            return;
+
+        // In auto mode, keep the manual adjustment as an offset on future
+        // exact-fit results. In manual mode, the selected size simply carries
+        // across verses without invoking the measurement pipeline.
+        double minimumSize = _automaticVerseFittingEnabled
+            ? MinVerseFontSize
+            : MinManualVerseFontSize;
+        double nextSize = Math.Clamp(
+            VerseSize + (direction * VerseFontSizeStep),
+            minimumSize,
+            MaxManualVerseFontSize);
+        if (Math.Abs(nextSize - VerseSize) < 0.001)
+            return;
+
+        VerseSize = nextSize;
+        if (_automaticVerseFittingEnabled)
+        {
+            // Store the user's chosen difference from this verse's exact base
+            // fit, rather than accumulating a clamped offset. This keeps the
+            // adjustment responsive even when a verse is at a size limit.
+            VerseFontSizeAdjustment = Math.Clamp(
+                nextSize - _lastFittedBaseVerseFontSize,
+                MinVerseFontSize - MaxVerseFontSize,
+                MaxManualVerseFontSize - MinVerseFontSize);
+        }
+        QueueNavigationSettingsSave();
+    }
+
+    private void AdjustVerseFontSize(bool force = false, bool applyUserAdjustment = true)
     {
         if (string.IsNullOrWhiteSpace(VerseText))
             return;
@@ -2268,11 +2387,12 @@ public partial class MainViewModel : ViewModelBase
             VerseHeight,
             culture.Name);
 
-        if (!force && _lastAppliedVerseMeasurementKey == cacheKey)
+        bool useMeasurementCache = _automaticVerseFittingEnabled;
+        if (useMeasurementCache && !force && _lastAppliedVerseMeasurementKey == cacheKey)
             return;
 
         double fittedFontSize;
-        if (force || !TryGetCachedVerseFontSize(cacheKey, out fittedFontSize))
+        if (!useMeasurementCache || force || !TryGetCachedVerseFontSize(cacheKey, out fittedFontSize))
         {
             double low = MinVerseFontSize;
             double high = MaxVerseFontSize;
@@ -2301,11 +2421,16 @@ public partial class MainViewModel : ViewModelBase
             }
 
             fittedFontSize = low;
-            AddCachedVerseFontSize(cacheKey, fittedFontSize);
+            if (useMeasurementCache)
+                AddCachedVerseFontSize(cacheKey, fittedFontSize);
         }
 
+        _lastFittedBaseVerseFontSize = fittedFontSize;
+        double selectedFontSize = applyUserAdjustment
+            ? fittedFontSize + VerseFontSizeAdjustment
+            : fittedFontSize;
         VerseSize = Math.Clamp(
-            fittedFontSize + VerseFontSizeAdjustment,
+            selectedFontSize,
             MinVerseFontSize,
             MaxManualVerseFontSize);
         _lastAppliedVerseMeasurementKey = cacheKey;

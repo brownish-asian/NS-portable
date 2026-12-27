@@ -20,7 +20,9 @@ public static class GestureParser
         ["LeftArrow"] = Key.Left,
         ["RightArrow"] = Key.Right,
         ["UpArrow"] = Key.Up,
-        ["DownArrow"] = Key.Down
+        ["DownArrow"] = Key.Down,
+        [","] = Key.OemComma,
+        ["."] = Key.OemPeriod
     };
 
     private static readonly Dictionary<Key, string> KeyNames = new()
@@ -31,7 +33,9 @@ public static class GestureParser
         [Key.PageUp] = "PageUp",
         [Key.PageDown] = "PageDown",
         [Key.Delete] = "Delete",
-        [Key.Insert] = "Insert"
+        [Key.Insert] = "Insert",
+        [Key.OemComma] = ",",
+        [Key.OemPeriod] = "."
     };
 
     public static bool TryParse(string? specification, out Gesture gesture)

@@ -26,6 +26,9 @@ public static class ActionIds
     public const string OpenTerminal = "app.open-terminal";
     public const string Quit = "app.quit";
     public const string ExitFreeMove = "app.exit-free-move";
+    public const string VerseFontIncrease = "app.verse-font.increase";
+    public const string VerseFontDecrease = "app.verse-font.decrease";
+    public const string VerseFontRefit = "app.verse-font.refit";
 
     public const string ModeBook = "navigation.mode.book";
     public const string ModeChapter = "navigation.mode.chapter";

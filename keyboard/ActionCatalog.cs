@@ -285,6 +285,12 @@ public sealed class ActionCatalog
             ], "Shift+OemQuestion");
         Add(ActionIds.OpenTerminal, "Open the admin terminal", ActionCategory.Application, true,
             [Context.MainApplication], "Ctrl+T");
+        Add(ActionIds.VerseFontRefit, "Refit the current verse text", ActionCategory.Application, true,
+            [Context.MainApplication], "Ctrl+R");
+        Add(ActionIds.VerseFontDecrease, "Decrease verse text size", ActionCategory.Application, true,
+            [Context.MainApplication], "Ctrl+OemComma");
+        Add(ActionIds.VerseFontIncrease, "Increase verse text size", ActionCategory.Application, true,
+            [Context.MainApplication], "Ctrl+OemPeriod");
         Add(ActionIds.Quit, "Quit the application", ActionCategory.Application, true,
             [Context.MainApplication, Context.HelpWindow, Context.HelpWindowSecondG, Context.FreeMove], "Ctrl+Q");
         Add(ActionIds.ExitFreeMove, "Exit FreeMove", ActionCategory.Application, true,

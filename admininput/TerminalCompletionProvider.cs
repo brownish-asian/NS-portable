@@ -15,7 +15,7 @@ public sealed class TerminalCompletionProvider
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
         "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
-        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias", "key"
+        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias", "key", "fitting"
     ];
 
     private readonly Librarian _librarian;
@@ -64,7 +64,7 @@ public sealed class TerminalCompletionProvider
                 return Match(partial,
                     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
                     "Enter", "Escape", "Space", "Tab", "Backspace", "Delete", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-                    "Ctrl+T", "Ctrl+Q", "Ctrl+Backspace", "Shift+OemQuestion", "OemQuestion", "OemSemicolon", "OemQuotes", "OemPeriod");
+                    "Ctrl+T", "Ctrl+Q", "Ctrl+R", "Ctrl+,", "Ctrl+.", "Ctrl+Backspace", "Shift+OemQuestion", "OemQuestion", "OemSemicolon", "OemQuotes", ".", ",");
             }
 
             return Array.Empty<string>();
@@ -127,6 +127,9 @@ public sealed class TerminalCompletionProvider
              words[0].Equals("instantsearch", StringComparison.OrdinalIgnoreCase) ||
              words[0].Equals("isearch", StringComparison.OrdinalIgnoreCase)))
             return Match(partial, "on", "off", "toggle", "status");
+
+        if (words.Length == 1 && words[0].Equals("fitting", StringComparison.OrdinalIgnoreCase))
+            return Match(partial, "auto", "manual", "status");
 
         if (words.Length >= 1 &&
             (words[0].Equals("scroll", StringComparison.OrdinalIgnoreCase) ||
