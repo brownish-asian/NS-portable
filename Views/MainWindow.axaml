@@ -816,7 +816,7 @@
                     BorderThickness="2"
                     IsHitTestVisible="False"
                     IsVisible="False"
-                    ZIndex="90" />
+                    ZIndex="1000" />
                 <!--  Eight editor grips; the LayoutManager positions them in canvas coordinates.  -->
                 <Border
                     x:Name="gripNorthWest"
@@ -827,7 +827,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripNorth"
                     Width="12"
@@ -837,7 +837,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripNorthEast"
                     Width="12"
@@ -847,7 +847,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripEast"
                     Width="12"
@@ -857,7 +857,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripSouthEast"
                     Width="12"
@@ -867,7 +867,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripSouth"
                     Width="12"
@@ -877,7 +877,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripSouthWest"
                     Width="12"
@@ -887,7 +887,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <Border
                     x:Name="gripWest"
                     Width="12"
@@ -897,7 +897,7 @@
                     BorderThickness="1"
                     CornerRadius="2"
                     IsVisible="False"
-                    ZIndex="100" />
+                    ZIndex="1000" />
                 <TextBlock
                     x:Name="layoutEditorStatus"
                     Canvas.Left="20"

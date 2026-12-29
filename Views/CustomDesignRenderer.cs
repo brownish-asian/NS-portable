@@ -23,6 +23,8 @@ public sealed class CustomDesignRenderer : IDisposable
     private readonly Canvas _canvas;
     private readonly Dictionary<string, Control> _rendered = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Control> _renderedRoots = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<DesignElement, Control> _controlsByDesign = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(DesignElement Design, Control Control)> _layoutTargets = new();
     private readonly Dictionary<string, Bitmap> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private IBrush? _profileAccent, _profileForeground, _profileBackground, _profileBorder;
     private bool _disposed;
@@ -32,7 +34,27 @@ public sealed class CustomDesignRenderer : IDisposable
     // Dictionary.ValueCollection is already an IReadOnlyCollection. Returning
     // it avoids allocating a snapshot merely to enumerate animation targets.
     public IReadOnlyCollection<Control> RenderedElements => _rendered.Values;
+    /// <summary>Stable model/control pairs rebuilt only when the profile is rendered.</summary>
+    public IReadOnlyList<(DesignElement Design, Control Control)> LayoutTargets => _layoutTargets;
     public Control? Find(string name) => _rendered.TryGetValue(name, out Control? found) ? found : null;
+
+    public bool IsCurrent(DesignElement design, Control control) =>
+        !_disposed && _controlsByDesign.TryGetValue(design, out Control? current) &&
+        ReferenceEquals(current, control) && _renderedRoots.Contains(control) &&
+        ReferenceEquals(control.GetVisualParent(), _canvas);
+
+    /// <summary>
+    /// Updates only one existing visual. In particular, image controls keep the
+    /// same cached Bitmap while being moved or resized.
+    /// </summary>
+    public void ApplyGeometry(DesignElement design)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_controlsByDesign.TryGetValue(design, out Control? visual))
+            return;
+
+        ApplyGeometryToVisual(design, visual);
+    }
 
     public bool IsWithinCustomDesign(Visual? candidate)
     {
@@ -60,6 +82,8 @@ public sealed class CustomDesignRenderer : IDisposable
             _canvas.Children.Remove(previous);
         _rendered.Clear();
         _renderedRoots.Clear();
+        _controlsByDesign.Clear();
+        _layoutTargets.Clear();
         foreach (Bitmap cached in _imageCache.Values) cached.Dispose();
         _imageCache.Clear();
 
@@ -68,11 +92,8 @@ public sealed class CustomDesignRenderer : IDisposable
             try
             {
                 Control visual = CreateVisual(design);
-                visual.Width = design.Width;
-                visual.Height = design.Height;
+                ApplyGeometryToVisual(design, visual);
                 visual.Opacity = design.Opacity;
-                Canvas.SetLeft(visual, design.Left);
-                Canvas.SetTop(visual, design.Top);
                 visual.ZIndex = design.ZIndex;
                 visual.UseLayoutRounding = true;
                 _canvas.Children.Add(visual);
@@ -83,11 +104,57 @@ public sealed class CustomDesignRenderer : IDisposable
                     _renderedRoots.Remove(previous);
                 _rendered[design.Name] = visual;
                 _renderedRoots.Add(visual);
+                _controlsByDesign[design] = visual;
+                _layoutTargets.Add((design, visual));
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Could not render custom design '{design.Name}': {ex}");
             }
+        }
+    }
+
+    private static void ApplyGeometryToVisual(DesignElement design, Control visual)
+    {
+        visual.Width = design.Width;
+        visual.Height = design.Height;
+        Canvas.SetLeft(visual, design.Left);
+        Canvas.SetTop(visual, design.Top);
+
+        if (design.Kind == DesignKind.Triangle && visual is Polygon triangle && triangle.Points.Count >= 3)
+        {
+            // Update the existing point collection in place: resize events do
+            // not allocate replacement geometry on every pointer movement.
+            triangle.Points[0] = new Point(design.Width / 2, 0);
+            triangle.Points[1] = new Point(design.Width, design.Height);
+            triangle.Points[2] = new Point(0, design.Height);
+        }
+        else if (design.Kind == DesignKind.Diamond && visual is Polygon diamond && diamond.Points.Count >= 4)
+        {
+            diamond.Points[0] = new Point(design.Width / 2, 0);
+            diamond.Points[1] = new Point(design.Width, design.Height / 2);
+            diamond.Points[2] = new Point(design.Width / 2, design.Height);
+            diamond.Points[3] = new Point(0, design.Height / 2);
+        }
+        else if (design.Kind == DesignKind.Line && visual is Border hitTarget && hitTarget.Child is Line line)
+        {
+            // Keep a minimum 10-unit hit strip around the actual line. The root
+            // bounds are widened only for hit testing; the outline uses model bounds.
+            double hitWidth = Math.Max(10, design.Width);
+            double hitHeight = Math.Max(10, design.Height);
+            double horizontalPadding = (hitWidth - design.Width) / 2;
+            double verticalPadding = (hitHeight - design.Height) / 2;
+            hitTarget.Width = hitWidth;
+            hitTarget.Height = hitHeight;
+            line.Width = design.Width;
+            line.Height = design.Height;
+            line.Margin = new Thickness(horizontalPadding, verticalPadding, 0, 0);
+            line.HorizontalAlignment = HorizontalAlignment.Left;
+            line.VerticalAlignment = VerticalAlignment.Top;
+            line.StartPoint = new Point(0, 0);
+            line.EndPoint = new Point(design.Width, design.Height);
+            Canvas.SetLeft(hitTarget, design.Left - horizontalPadding);
+            Canvas.SetTop(hitTarget, design.Top - verticalPadding);
         }
     }
 
@@ -120,8 +187,11 @@ public sealed class CustomDesignRenderer : IDisposable
                 break;
 
             case DesignKind.Line:
-                visual = new Line { StartPoint = new Point(0, 0), EndPoint = new Point(design.Width, design.Height),
-                    Stroke = border, StrokeThickness = Math.Max(1, design.BorderThickness) };
+                // The transparent Border gives thin/diagonal lines a forgiving
+                // rectangular hit target without thickening their visible stroke.
+                visual = new Border { Background = Brushes.Transparent,
+                    Child = new Line { StartPoint = new Point(0, 0), EndPoint = new Point(design.Width, design.Height),
+                        Stroke = border, StrokeThickness = Math.Max(1, design.BorderThickness) } };
                 break;
 
             case DesignKind.Text:
@@ -239,7 +309,9 @@ public sealed class CustomDesignRenderer : IDisposable
     {
         return new Polygon
         {
-            Points = points.ToList(),
+            // Avalonia Points observes item changes; FreeMove can update the
+            // vertices in place without rebuilding the collection per frame.
+            Points = new Points(points),
             Fill = fill,
             Stroke = stroke,
             StrokeThickness = thickness
@@ -314,6 +386,8 @@ public sealed class CustomDesignRenderer : IDisposable
         foreach (Control visual in _rendered.Values) _canvas.Children.Remove(visual);
         _rendered.Clear();
         _renderedRoots.Clear();
+        _controlsByDesign.Clear();
+        _layoutTargets.Clear();
         foreach (Bitmap image in _imageCache.Values) image.Dispose();
         _imageCache.Clear();
     }

@@ -5,19 +5,22 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using navigationshurely.profiling;
 
 namespace navigationshurely.layout;
 
 /// <summary>
-/// Avalonia view-side adapter for the profile geometry. It owns pointer capture
-/// and the selection overlay; it does not execute shell commands or persist data.
+/// The single FreeMove interaction manager for built-in application surfaces and
+/// profile-owned custom designs. Geometry is always expressed in MainCanvas units.
 /// </summary>
-public sealed class LayoutManager
+public sealed class LayoutManager : IDisposable
 {
     private const double HandleSize = 12;
+    private const double DragThreshold = 4;
     private const double FontScaleMinimum = 0.35;
     private const double FontScaleMaximum = 4.0;
+    private const int EditorZIndex = 1000;
 
     private readonly Canvas _canvas;
     private readonly IReadOnlyDictionary<UserInterface, Control> _surfaces;
@@ -31,13 +34,19 @@ public sealed class LayoutManager
     private readonly Control? _guidedHudEditSurface;
     private readonly Dictionary<TextBlock, IBrush?> _textBackgrounds = new();
     private readonly Dictionary<Control, IBrush?> _controlBackgrounds = new();
+    private readonly Dictionary<Control, LayoutTarget> _targetsByControl = new(ReferenceEqualityComparer.Instance);
+    private readonly List<LayoutTarget> _customTargets = new();
 
-    private DragSession? _drag;
-    private IPointer? _capturedPointer;
-    private UserInterface? _selected;
+    private DragSession? _session;
+    private LayoutTarget? _selected;
+    private Func<DesignElement, Control, bool>? _isCustomTargetCurrent;
+    private Action<DesignElement>? _applyCustomGeometry;
+    private bool _disposed;
 
     public bool IsEnabled { get; private set; }
-    public UserInterface? SelectedControl => _selected;
+    /// <summary>Retains the legacy built-in selection API; custom selections return null.</summary>
+    public UserInterface? SelectedControl => _selected?.BuiltInControl;
+    public string? SelectedTargetName => _selected?.Name;
 
     public LayoutManager(
         Canvas canvas,
@@ -62,66 +71,124 @@ public sealed class LayoutManager
         _setVerseDimensions = setVerseDimensions ?? throw new ArgumentNullException(nameof(setVerseDimensions));
         _guidedHudEditSurface = guidedHudEditSurface;
 
+        // A transparent canvas background makes empty-canvas presses part of the
+        // same tunnel route, so they can deselect and cannot leak to the app.
+        _canvas.Background ??= Brushes.Transparent;
+
         foreach (KeyValuePair<UserInterface, Control> pair in _surfaces)
-            pair.Value.AddHandler(InputElement.PointerPressedEvent, Surface_PointerPressed,
-                RoutingStrategies.Tunnel, handledEventsToo: true);
+        {
+            (double minWidth, double minHeight) = MinimumSize(pair.Key);
+            _targetsByControl[pair.Value] = LayoutTarget.BuiltIn(pair.Key, pair.Value, minWidth, minHeight);
+        }
 
-        foreach (KeyValuePair<ResizeHandle, Border> pair in _handles)
-            pair.Value.AddHandler(InputElement.PointerPressedEvent, Handle_PointerPressed,
-                RoutingStrategies.Tunnel, handledEventsToo: true);
-
-        // Captured pointer events are delivered to the canvas even after the
-        // cursor leaves the original region or moves over an adjacent surface.
+        _canvas.AddHandler(InputElement.PointerPressedEvent, Canvas_PointerPressed,
+            RoutingStrategies.Tunnel, handledEventsToo: true);
         _canvas.PointerMoved += Canvas_PointerMoved;
-        _canvas.PointerReleased += Canvas_PointerReleased;
+        _canvas.AddHandler(InputElement.PointerReleasedEvent, Canvas_PointerReleased,
+            RoutingStrategies.Tunnel, handledEventsToo: true);
+        _canvas.AddHandler(InputElement.PointerCaptureLostEvent, Canvas_PointerCaptureLost,
+            RoutingStrategies.Direct | RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+        _canvas.AddHandler(InputElement.PointerWheelChangedEvent, Canvas_PointerWheelChanged,
+            RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        _outline.ZIndex = EditorZIndex;
+        foreach (Border handle in _handles.Values)
+            handle.ZIndex = EditorZIndex;
     }
 
     public void ApplyProfile()
     {
+        // Reapplying a profile while editing must not leave its configured
+        // backgrounds visible (or restore an earlier profile's palette later).
+        if (IsEnabled) RestoreEditingHitTestBackgrounds();
         foreach (KeyValuePair<UserInterface, Control> pair in _surfaces)
             Apply(pair.Key, pair.Value, _getConfig(pair.Key));
+        if (IsEnabled) ApplyEditingHitTestBackgrounds();
+        UpdateSelectionOverlay();
+    }
+
+    /// <summary>
+    /// Replaces the renderer-owned targets after CustomDesignRenderer.Refresh().
+    /// This is called only during profile/render refresh, never during a drag.
+    /// </summary>
+    public void SetCustomDesignTargets(
+        IReadOnlyList<(DesignElement Design, Control Control)> targets,
+        Func<DesignElement, Control, bool> isCurrent,
+        Action<DesignElement> applyGeometry)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        ArgumentNullException.ThrowIfNull(applyGeometry);
+
+        ClearCustomDesignTargets();
+        _isCustomTargetCurrent = isCurrent;
+        _applyCustomGeometry = applyGeometry;
+
+        foreach ((DesignElement design, Control control) in targets)
+        {
+            (double minWidth, double minHeight) = MinimumSize(design);
+            var target = LayoutTarget.CustomDesign(
+                design, control, minWidth, minHeight,
+                () => _isCustomTargetCurrent?.Invoke(design, control) == true);
+            _customTargets.Add(target);
+            _targetsByControl[control] = target;
+        }
+
+        UpdateSelectionOverlay();
+    }
+
+    /// <summary>Invalidates all old-profile targets and any pointer session.</summary>
+    public void InvalidateForProfileChange()
+    {
+        // Keep the already-applied geometry in its owning old Profile. The
+        // existing ProfileChanged publisher calls SaveProfiles immediately
+        // after its subscribers return, so finalizing here must not write twice.
+        FinishInteraction(saveIfChanged: false);
+        _selected = null;
+        ClearCustomDesignTargets();
+        HideSelectionOverlay();
+        SetIdleStatus();
+    }
+
+    private void ClearCustomDesignTargets()
+    {
+        if (_session?.Target.IsCustomDesign == true)
+            FinishInteraction(saveIfChanged: false);
+        if (_selected?.IsCustomDesign == true)
+            _selected = null;
+
+        foreach (LayoutTarget target in _customTargets)
+            _targetsByControl.Remove(target.Visual);
+        _customTargets.Clear();
         UpdateSelectionOverlay();
     }
 
     public void SetEditMode(bool enabled)
     {
         if (IsEnabled == enabled) return;
-        IsEnabled = enabled;
-        CancelDrag();
-        _setEditingVisibility(enabled);
 
+        if (!enabled)
+        {
+            // The regular exit path already saves once. Finalize the active
+            // gesture without a second write, then retain the old exit save.
+            FinishInteraction(saveIfChanged: false);
+        }
+        else
+        {
+            FinishInteraction(saveIfChanged: false);
+        }
+
+        IsEnabled = enabled;
+        _setEditingVisibility(enabled);
         _status.IsVisible = enabled;
         _status.Text = enabled
-            ? "LAYOUT EDIT  |  Select a region to move or resize  |  Shift: free corner resize  |  Esc: exit"
+            ? "FREEMOVE  |  Select a surface or design  |  Shift: free corner resize  |  Esc: exit"
             : string.Empty;
 
-        foreach (Control control in _surfaces.Values)
-        {
-            if (control is TextBlock text)
-            {
-                if (enabled)
-                {
-                    _textBackgrounds.TryAdd(text, text.Background);
-                    text.Background = Brushes.Transparent;
-                }
-                else if (_textBackgrounds.Remove(text, out IBrush? background))
-                {
-                    text.Background = background;
-                }
-            }
-            else if (control is Border border)
-            {
-                if (enabled)
-                {
-                    _controlBackgrounds.TryAdd(border, border.Background);
-                    if (border.Background is null) border.Background = Brushes.Transparent;
-                }
-                else if (_controlBackgrounds.Remove(border, out IBrush? background))
-                {
-                    border.Background = background;
-                }
-            }
-        }
+        if (enabled)
+            ApplyEditingHitTestBackgrounds();
+        else
+            RestoreEditingHitTestBackgrounds();
 
         if (_guidedHudEditSurface != null)
             _guidedHudEditSurface.IsVisible = enabled;
@@ -129,8 +196,7 @@ public sealed class LayoutManager
         if (!enabled)
         {
             _selected = null;
-            _outline.IsVisible = false;
-            foreach (Border handle in _handles.Values) handle.IsVisible = false;
+            HideSelectionOverlay();
             _save();
         }
         else
@@ -142,55 +208,82 @@ public sealed class LayoutManager
 
     public void RefreshProfile() => ApplyProfile();
 
-    private void Surface_PointerPressed(object? sender, PointerPressedEventArgs e)
+    /// <summary>Called by MainWindow when the top-level window loses activation.</summary>
+    public void HandleWindowDeactivated()
     {
-        if (!IsEnabled || sender is not Control control)
-            return;
-
-        var properties = e.GetCurrentPoint(_canvas).Properties;
-        if (properties.IsRightButtonPressed)
-        {
-            e.Handled = true;
-            return;
-        }
-        if (!properties.IsLeftButtonPressed) return;
-
-        UserInterface? id = FindSurface(control);
-        if (!id.HasValue) return;
-        BeginDrag(id.Value, null, e.GetPosition(_canvas), e.Pointer);
-        e.Handled = true;
+        if (_session is not null)
+            FinishInteraction(saveIfChanged: true);
     }
 
-    private void Handle_PointerPressed(object? sender, PointerPressedEventArgs e)
+    private void Canvas_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!IsEnabled || sender is not Border border) return;
-        var properties = e.GetCurrentPoint(_canvas).Properties;
-        if (properties.IsRightButtonPressed)
-        {
-            e.Handled = true;
-            return;
-        }
-        if (!properties.IsLeftButtonPressed || !_selected.HasValue) return;
+        if (!IsEnabled) return;
 
-        foreach (KeyValuePair<ResizeHandle, Border> pair in _handles)
+        // FreeMove owns every pointer button while active. Handling at the
+        // canvas tunnel stage prevents Button, TextBox, ListBox, etc. from acting.
+        e.Handled = true;
+        e.PreventGestureRecognition();
+
+        // One active pointer only. A second touch/stylus/mouse press cannot
+        // replace the gesture, even when it lands on another target.
+        if (_session is not null)
+            return;
+
+        var properties = e.GetCurrentPoint(_canvas).Properties;
+        bool onlyLeftButton = properties.IsLeftButtonPressed &&
+            !properties.IsRightButtonPressed && !properties.IsMiddleButtonPressed &&
+            !properties.IsXButton1Pressed && !properties.IsXButton2Pressed;
+        if (!onlyLeftButton)
+            return;
+
+        ResizeHandle? handle = FindResizeHandle(e.Source as Visual);
+        if (handle.HasValue)
         {
-            if (!ReferenceEquals(pair.Value, border)) continue;
-            BeginDrag(_selected.Value, pair.Key, e.GetPosition(_canvas), e.Pointer);
-            e.Handled = true;
+            if (_selected is not null && IsTargetValid(_selected))
+                BeginInteraction(_selected, handle, e.GetPosition(_canvas), e.Pointer);
             return;
         }
+
+        LayoutTarget? target = FindTarget(e.Source as Visual);
+        if (target is null || !IsTargetValid(target))
+        {
+            _selected = null;
+            HideSelectionOverlay();
+            SetIdleStatus();
+            return;
+        }
+
+        BeginInteraction(target, null, e.GetPosition(_canvas), e.Pointer);
+    }
+
+    private void Canvas_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (!IsEnabled) return;
+        e.Handled = true;
     }
 
     private void Canvas_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!IsEnabled || _drag == null || !e.GetCurrentPoint(_canvas).Properties.IsLeftButtonPressed)
+        DragSession? session = _session;
+        if (!IsEnabled || session is null || !ReferenceEquals(e.Pointer, session.Pointer))
             return;
 
-        DragSession session = _drag;
-        if (!ReferenceEquals(session.StartConfig, _getConfig(session.Control)))
+        if (!IsTargetValid(session.Target) ||
+            (session.Target.BuiltInControl is UserInterface builtIn &&
+             !ReferenceEquals(session.StartConfig, _getConfig(builtIn))))
         {
-            CancelDrag();
+            FinishInteraction(saveIfChanged: false);
+            if (_selected is not null && !IsTargetValid(_selected)) _selected = null;
             UpdateSelectionOverlay();
+            e.Handled = true;
+            return;
+        }
+
+        if (!e.GetCurrentPoint(_canvas).Properties.IsLeftButtonPressed)
+        {
+            // Defensive fallback for platforms that omit the expected release
+            // after focus/capture transitions.
+            FinishInteraction(saveIfChanged: true);
             e.Handled = true;
             return;
         }
@@ -198,63 +291,215 @@ public sealed class LayoutManager
         Point now = e.GetPosition(_canvas);
         double dx = now.X - session.StartPoint.X;
         double dy = now.Y - session.StartPoint.Y;
+        if (!double.IsFinite(dx) || !double.IsFinite(dy))
+        {
+            // Ignore malformed device coordinates rather than allowing NaN or
+            // infinity to enter the persistent Config/DesignElement models.
+            e.Handled = true;
+            return;
+        }
 
+        if (!session.HasStarted)
+        {
+            if (dx * dx + dy * dy < DragThreshold * DragThreshold)
+            {
+                e.Handled = true;
+                return;
+            }
+            session.HasStarted = true;
+        }
+
+        LayoutBounds next;
         if (session.Handle.HasValue)
         {
-            bool preserveAspect = LayoutGeometry.IsCorner(session.Handle.Value) &&
-                (session.Control == UserInterface.TitleBox || (e.KeyModifiers & KeyModifiers.Shift) == 0);
-            (double minWidth, double minHeight) = MinimumSize(session.Control);
-            LayoutBounds resized = LayoutGeometry.Resize(session.StartBounds, session.Handle.Value,
-                dx, dy, preserveAspect, minWidth, minHeight, _canvas.Width, _canvas.Height);
-            ApplyResize(session, resized);
+            bool preserveAspect = ShouldPreserveAspect(session.Target, session.Handle.Value,
+                (e.KeyModifiers & KeyModifiers.Shift) != 0);
+            next = LayoutGeometry.Resize(session.StartBounds, session.Handle.Value,
+                dx, dy, preserveAspect, session.Target.MinimumWidth, session.Target.MinimumHeight,
+                _canvas.Width, _canvas.Height);
         }
         else
         {
-            LayoutBounds moved = LayoutGeometry.Move(session.StartBounds, dx, dy, _canvas.Width, _canvas.Height);
-            bool naturalSize = session.Control is UserInterface.TitleBox or UserInterface.AliasBox;
-            double width = naturalSize || double.IsNaN(session.StartConfig.Width) ? double.NaN : moved.Width;
-            double height = naturalSize || double.IsNaN(session.StartConfig.Height) ? double.NaN : moved.Height;
-            session.StartConfig.SetLayout(moved.Left, moved.Top, width, height,
-                right: GetRightAnchor(session.Control, session.StartConfig, moved));
+            next = LayoutGeometry.Move(session.StartBounds, dx, dy, _canvas.Width, _canvas.Height);
         }
 
-        Apply(session.Control, _surfaces[session.Control], session.StartConfig);
+        ApplyTargetGeometry(session, next);
+        session.GeometryChanged = HasGeometryChanged(session);
         UpdateSelectionOverlay();
         e.Handled = true;
     }
 
     private void Canvas_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (!IsEnabled || _drag == null) return;
-        CancelDrag();
-        UpdateSelectionOverlay();
-        _save();
+        if (!IsEnabled) return;
+
+        // Consume releases for every button/pointer while editing, including
+        // secondary buttons pressed during a left-button drag. Only the pointer
+        // that began the active left-button gesture may finalize that session.
         e.Handled = true;
+        e.PreventGestureRecognition();
+
+        DragSession? session = _session;
+        if (session is null || !ReferenceEquals(e.Pointer, session.Pointer) ||
+            e.InitialPressMouseButton != MouseButton.Left)
+            return;
+
+        FinishInteraction(saveIfChanged: true);
     }
 
-    private void BeginDrag(UserInterface control, ResizeHandle? handle, Point startPoint, IPointer pointer)
+    private void Canvas_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
-        _selected = control;
-        Config config = _getConfig(control);
-        LayoutBounds bounds = GetCurrentBounds(control, config);
-        _drag = new DragSession(control, handle, startPoint, bounds, config, config.FontSize, config.ContentScale);
-        _capturedPointer = pointer;
+        DragSession? session = _session;
+        if (session is null || !ReferenceEquals(e.Pointer, session.Pointer))
+            return;
+
+        // Capture loss commits the last valid live geometry. FinishInteraction
+        // clears the session before doing anything else, preventing a duplicate
+        // save when normal release and capture-loss notifications race.
+        FinishInteraction(saveIfChanged: true, releaseCapture: false);
+    }
+
+    private void BeginInteraction(LayoutTarget target, ResizeHandle? handle, Point startPoint, IPointer pointer)
+    {
+        if (_session is not null || !IsTargetValid(target)) return;
+
+        _selected = target;
+        Config? config = target.BuiltInControl.HasValue ? _getConfig(target.BuiltInControl.Value) : null;
+        LayoutBounds bounds = GetCurrentBounds(target);
+        _session = new DragSession(
+            target, handle, startPoint, bounds, config,
+            config?.FontSize ?? 0, config?.ContentScale ?? 1,
+            config?.Right ?? double.NaN, pointer);
+
         pointer.Capture(_canvas);
+        _canvas.Focus();
         UpdateSelectionOverlay();
-
-        _status.Text = control == UserInterface.TitleBox
-            ? $"LAYOUT EDIT  |  {control}  |  Drag body: move  |  Resize: uniform text scaling  |  Esc: exit"
-            : $"LAYOUT EDIT  |  {control}  |  Drag body: move  |  Corner: proportional  |  Shift: free resize  |  Esc: exit";
+        UpdateSelectedStatus(target, handle.HasValue);
     }
 
-    private void ApplyResize(DragSession session, LayoutBounds bounds)
+    private void FinishInteraction(bool saveIfChanged, bool releaseCapture = true)
     {
+        DragSession? session = _session;
+        if (session is null) return;
+
+        // Clear first: Capture(null) can synchronously raise PointerCaptureLost.
+        _session = null;
+        if (releaseCapture)
+            session.Pointer.Capture(null);
+
+        if (saveIfChanged && session.GeometryChanged && IsTargetValid(session.Target))
+            _save();
+
+        UpdateSelectionOverlay();
+        if (_selected is not null)
+            UpdateSelectedStatus(_selected, false);
+        else
+            SetIdleStatus();
+    }
+
+    private bool IsTargetValid(LayoutTarget target)
+    {
+        if (!_targetsByControl.TryGetValue(target.Visual, out LayoutTarget? registered) ||
+            !ReferenceEquals(registered, target))
+            return false;
+
+        return !target.IsCustomDesign || target.IsCurrent?.Invoke() == true;
+    }
+
+    private LayoutTarget? FindTarget(Visual? source)
+    {
+        // The source is the topmost hit-tested visual. Walking toward the canvas
+        // finds its registered root, including clicks on nested template content.
+        while (source is not null && !ReferenceEquals(source, _canvas))
+        {
+            if (source is Control control && _targetsByControl.TryGetValue(control, out LayoutTarget? target))
+                return target;
+            source = source.GetVisualParent();
+        }
+        return null;
+    }
+
+    private ResizeHandle? FindResizeHandle(Visual? source)
+    {
+        while (source is not null && !ReferenceEquals(source, _canvas))
+        {
+            if (source is Control control)
+            {
+                foreach (KeyValuePair<ResizeHandle, Border> pair in _handles)
+                    if (ReferenceEquals(pair.Value, control)) return pair.Key;
+            }
+            source = source.GetVisualParent();
+        }
+        return null;
+    }
+
+    private void ApplyTargetGeometry(DragSession session, LayoutBounds bounds)
+    {
+        if (session.Target.IsCustomDesign)
+        {
+            DesignElement design = session.Target.Design!;
+            design.Left = bounds.Left;
+            design.Top = bounds.Top;
+            design.Width = bounds.Width;
+            design.Height = bounds.Height;
+            _applyCustomGeometry?.Invoke(design);
+            return;
+        }
+
+        UserInterface id = session.Target.BuiltInControl!.Value;
+        Config config = session.StartConfig!;
+        if (session.Handle.HasValue)
+        {
+            ApplyBuiltInResize(session, bounds);
+        }
+        else
+        {
+            bool naturalSize = id is UserInterface.TitleBox or UserInterface.AliasBox;
+            double width = naturalSize || double.IsNaN(config.Width) ? double.NaN : bounds.Width;
+            double height = naturalSize || double.IsNaN(config.Height) ? double.NaN : bounds.Height;
+            config.SetLayout(bounds.Left, bounds.Top, width, height,
+                right: GetRightAnchor(id, config, bounds));
+        }
+
+        Apply(id, _surfaces[id], config);
+    }
+
+    private bool HasGeometryChanged(DragSession session)
+    {
+        if (session.Target.Design is DesignElement design)
+        {
+            return !NearlyEqual(design.Left, session.StartBounds.Left) ||
+                   !NearlyEqual(design.Top, session.StartBounds.Top) ||
+                   !NearlyEqual(design.Width, session.StartBounds.Width) ||
+                   !NearlyEqual(design.Height, session.StartBounds.Height);
+        }
+
+        Config config = session.StartConfig!;
+        return !NearlyEqual(config.Left, session.StartConfigLeft) ||
+               !NearlyEqual(config.Top, session.StartConfigTop) ||
+               !NearlyEqual(config.Width, session.StartConfigWidth) ||
+               !NearlyEqual(config.Height, session.StartConfigHeight) ||
+               !NearlyEqual(config.Right, session.StartRight) ||
+               !NearlyEqual(config.FontSize, session.StartFontSize) ||
+               !NearlyEqual(config.ContentScale, session.StartContentScale);
+    }
+
+    private static bool NearlyEqual(double left, double right)
+    {
+        if (double.IsNaN(left) && double.IsNaN(right)) return true;
+        return Math.Abs(left - right) <= 0.0001;
+    }
+
+    private void ApplyBuiltInResize(DragSession session, LayoutBounds bounds)
+    {
+        UserInterface control = session.Target.BuiltInControl!.Value;
+        Config config = session.StartConfig!;
         double widthScale = bounds.Width / Math.Max(1, session.StartBounds.Width);
         double heightScale = bounds.Height / Math.Max(1, session.StartBounds.Height);
         double scale = Math.Clamp(Math.Sqrt(widthScale * heightScale), FontScaleMinimum, FontScaleMaximum);
         ResizeHandle handle = session.Handle!.Value;
 
-        if (session.Control == UserInterface.TitleBox)
+        if (control == UserInterface.TitleBox)
         {
             scale = handle switch
             {
@@ -263,39 +508,40 @@ public sealed class LayoutManager
                 _ => scale
             };
             double fontSize = Math.Clamp(session.StartFontSize * Math.Clamp(scale, FontScaleMinimum, FontScaleMaximum), 6, 240);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, double.NaN, double.NaN, fontSize: fontSize);
-            return;
+            config.SetLayout(bounds.Left, bounds.Top, double.NaN, double.NaN, fontSize: fontSize);
         }
-
-        if (session.Control == UserInterface.AliasBox)
+        else if (control == UserInterface.AliasBox)
         {
-            // AliasBox remains content-sized even after a layout-editor resize;
-            // the gesture changes its font size rather than pinning its width.
+            // AliasBox remains content-sized; the gesture changes font size only.
             double fontSize = Math.Clamp(session.StartFontSize * scale, 6, 240);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, double.NaN, double.NaN,
-                fontSize: fontSize);
+            config.SetLayout(bounds.Left, bounds.Top, double.NaN, double.NaN, fontSize: fontSize);
         }
-        else if (session.Control is UserInterface.TranslationBox or UserInterface.FrequencyBox or UserInterface.ModeBox)
+        else if (control is UserInterface.TranslationBox or UserInterface.FrequencyBox or UserInterface.ModeBox)
         {
             double fontSize = Math.Clamp(session.StartFontSize * scale, 6, 240);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+            config.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                 fontSize: fontSize, right: GetResizeRightAnchor(session));
         }
-        else if (session.Control is UserInterface.RightList or UserInterface.BottomList)
+        else if (control is UserInterface.RightList or UserInterface.BottomList)
         {
             double contentScale = Math.Clamp(session.StartContentScale * scale, 0.35, 4.0);
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+            config.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                 contentScale: contentScale, right: GetResizeRightAnchor(session));
         }
         else
         {
-            session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+            config.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                 right: GetResizeRightAnchor(session));
         }
     }
 
-    private LayoutBounds GetCurrentBounds(UserInterface id, Config config)
+    private LayoutBounds GetCurrentBounds(LayoutTarget target)
     {
+        if (target.Design is DesignElement design)
+            return new LayoutBounds(design.Left, design.Top, design.Width, design.Height);
+
+        UserInterface id = target.BuiltInControl!.Value;
+        Config config = _getConfig(id);
         Control control = _surfaces[id];
         bool naturalSize = id is UserInterface.TitleBox or UserInterface.AliasBox;
         double width = naturalSize || double.IsNaN(config.Width) ? ActualDimension(control.Bounds.Width) : config.Width;
@@ -318,19 +564,16 @@ public sealed class LayoutManager
 
     private void UpdateSelectionOverlay()
     {
-        if (!IsEnabled || !_selected.HasValue || !_surfaces.ContainsKey(_selected.Value))
+        if (!IsEnabled || _selected is null || !IsTargetValid(_selected))
         {
-            _outline.IsVisible = false;
-            foreach (Border handle in _handles.Values) handle.IsVisible = false;
+            HideSelectionOverlay();
             return;
         }
 
-        UserInterface control = _selected.Value;
-        Config config = _getConfig(control);
-        LayoutBounds bounds = GetCurrentBounds(control, config);
+        LayoutBounds bounds = GetCurrentBounds(_selected);
         _outline.IsVisible = true;
-        _outline.Width = bounds.Width;
-        _outline.Height = bounds.Height;
+        _outline.Width = Math.Max(1, bounds.Width);
+        _outline.Height = Math.Max(1, bounds.Height);
         Canvas.SetLeft(_outline, bounds.Left);
         Canvas.SetTop(_outline, bounds.Top);
 
@@ -344,6 +587,12 @@ public sealed class LayoutManager
         PlaceHandle(ResizeHandle.West, bounds.Left, bounds.Top + bounds.Height / 2);
     }
 
+    private void HideSelectionOverlay()
+    {
+        _outline.IsVisible = false;
+        foreach (Border handle in _handles.Values) handle.IsVisible = false;
+    }
+
     private void PlaceHandle(ResizeHandle handle, double x, double y)
     {
         if (!_handles.TryGetValue(handle, out Border? element)) return;
@@ -352,24 +601,60 @@ public sealed class LayoutManager
         Canvas.SetTop(element, y - HandleSize / 2);
     }
 
+    private void UpdateSelectedStatus(LayoutTarget target, bool resizing)
+    {
+        string identity = target.Design is DesignElement design
+            ? $"DESIGN: {design.Name} ({design.Kind})"
+            : target.Name;
+        string resizeHint = target.Design?.Kind is DesignKind.Circle or DesignKind.Image
+            ? "Corner: proportional  |  Shift: free resize"
+            : target.BuiltInControl == UserInterface.TitleBox
+                ? "Corner: proportional"
+                : target.BuiltInControl.HasValue
+                    ? "Corner: proportional  |  Shift: free resize"
+                    : "Corner: free resize";
+
+        _status.Text = resizing
+            ? $"FREEMOVE  |  {identity}  |  Resize: 8 handles  |  {resizeHint}  |  Esc: exit"
+            : $"FREEMOVE  |  {identity}  |  Drag: move  |  {resizeHint}  |  Esc: exit";
+    }
+
+    private void SetIdleStatus() => _status.Text = IsEnabled
+        ? "FREEMOVE  |  Select a surface or design  |  Shift: free corner resize  |  Esc: exit"
+        : string.Empty;
+
+    private static bool ShouldPreserveAspect(LayoutTarget target, ResizeHandle handle, bool shiftPressed)
+    {
+        if (!LayoutGeometry.IsCorner(handle)) return false;
+
+        if (target.BuiltInControl.HasValue)
+        {
+            // Preserve the pre-existing built-in convention exactly: TitleBox
+            // always keeps its proportions; all other built-ins use Shift to
+            // choose between proportional and free corner resizing.
+            return target.BuiltInControl == UserInterface.TitleBox || !shiftPressed;
+        }
+
+        if (shiftPressed) return false;
+
+        // Only custom kinds with a meaningful intrinsic proportion are locked.
+        // Ordinary panels and interactive controls remain independently resizable.
+        return target.Design?.Kind is DesignKind.Circle or DesignKind.Image;
+    }
+
     private static bool UsesRightAnchor(UserInterface id) =>
         id is UserInterface.ModeBox or UserInterface.BufferBox;
 
-    // During resizing, keep the original right offset fixed. Recalculating it
-    // from bounds.Right would let the right edge move and make these controls
-    // grow to the right. Moving the control body still uses GetRightAnchor().
     private static double GetRightOffset(Config config) =>
         double.IsFinite(config.Right) ? config.Right : 40;
 
     private static double? GetResizeRightAnchor(DragSession session) =>
-        UsesRightAnchor(session.Control)
-            ? GetRightOffset(session.StartConfig)
+        session.Target.BuiltInControl.HasValue && UsesRightAnchor(session.Target.BuiltInControl.Value)
+            ? GetRightOffset(session.StartConfig!)
             : null;
 
     private double? GetRightAnchor(UserInterface id, Config config, LayoutBounds bounds) =>
-        UsesRightAnchor(id)
-            ? _canvas.Width - bounds.Right
-            : null;
+        UsesRightAnchor(id) ? _canvas.Width - bounds.Right : null;
 
     private void Apply(UserInterface id, Control control, Config config)
     {
@@ -501,9 +786,7 @@ public sealed class LayoutManager
         double.IsFinite(value) && value > 0 ? value : 1;
 
     private static double GetContentLimit(double configuredLimit, double canvasLimit) =>
-        double.IsFinite(configuredLimit) && configuredLimit > 0
-            ? configuredLimit
-            : canvasLimit;
+        double.IsFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : canvasLimit;
 
     private static TextAlignment ParseAlignment(string value) => value.ToLowerInvariant() switch
     {
@@ -513,24 +796,11 @@ public sealed class LayoutManager
         _ => TextAlignment.Left
     };
 
-    private UserInterface? FindSurface(Control target)
-    {
-        // Event handlers are attached to the registered surface, so sender is
-        // the exact surface even when the original pointer source is a child.
-        foreach (KeyValuePair<UserInterface, Control> pair in _surfaces)
-            if (ReferenceEquals(pair.Value, target)) return pair.Key;
-        if (_guidedHudEditSurface != null && ReferenceEquals(target, _guidedHudEditSurface))
-            return UserInterface.GuidedHud;
-        return null;
-    }
-
     private static (double Width, double Height) MinimumSize(UserInterface control) => control switch
     {
         UserInterface.TitleBox => (1, 1),
         UserInterface.TranslationBox => (90, 26),
         UserInterface.FrequencyBox => (90, 24),
-        // AliasBox is intrinsically sized to its text; a 160px minimum would
-        // make the edit outline wider than the actual label.
         UserInterface.AliasBox => (1, 24),
         UserInterface.HintBox => (1, 24),
         UserInterface.ModeBox => (80, 28),
@@ -541,19 +811,119 @@ public sealed class LayoutManager
         _ => (40, 30)
     };
 
-    private void CancelDrag()
+    private static (double Width, double Height) MinimumSize(DesignElement design) => design.Kind switch
     {
-        _drag = null;
-        _capturedPointer?.Capture(null);
-        _capturedPointer = null;
+        DesignKind.Line => (1, 1),
+        DesignKind.Circle => (12, 12),
+        DesignKind.Image => (16, 16),
+        DesignKind.Text or DesignKind.Label => (24, 20),
+        DesignKind.Button or DesignKind.CheckBox or DesignKind.RadioButton => (40, 24),
+        DesignKind.TextBox or DesignKind.ListBox or DesignKind.ComboBox or DesignKind.ScrollView => (48, 30),
+        DesignKind.ProgressBar or DesignKind.Slider => (48, 18),
+        _ => (16, 16)
+    };
+
+    private void ApplyEditingHitTestBackgrounds()
+    {
+        foreach (Control control in _surfaces.Values)
+        {
+            if (control is TextBlock text)
+            {
+                _textBackgrounds.TryAdd(text, text.Background);
+                text.Background = Brushes.Transparent;
+            }
+            else if (control is Border border)
+            {
+                _controlBackgrounds.TryAdd(border, border.Background);
+                if (border.Background is null) border.Background = Brushes.Transparent;
+            }
+        }
     }
 
-    private sealed record DragSession(
-        UserInterface Control,
-        ResizeHandle? Handle,
-        Point StartPoint,
-        LayoutBounds StartBounds,
-        Config StartConfig,
-        double StartFontSize,
-        double StartContentScale);
+    private void RestoreEditingHitTestBackgrounds()
+    {
+        foreach ((TextBlock text, IBrush? background) in _textBackgrounds)
+            text.Background = background;
+        _textBackgrounds.Clear();
+
+        foreach ((Control control, IBrush? background) in _controlBackgrounds)
+            if (control is Border border) border.Background = background;
+        _controlBackgrounds.Clear();
+    }
+
+    private void FinishInteractionOnDispose()
+    {
+        FinishInteraction(saveIfChanged: false);
+        _selected = null;
+        HideSelectionOverlay();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        FinishInteractionOnDispose();
+
+        _canvas.RemoveHandler(InputElement.PointerPressedEvent, Canvas_PointerPressed);
+        _canvas.PointerMoved -= Canvas_PointerMoved;
+        _canvas.RemoveHandler(InputElement.PointerReleasedEvent, Canvas_PointerReleased);
+        _canvas.RemoveHandler(InputElement.PointerCaptureLostEvent, Canvas_PointerCaptureLost);
+        _canvas.RemoveHandler(InputElement.PointerWheelChangedEvent, Canvas_PointerWheelChanged);
+
+        foreach ((TextBlock text, IBrush? background) in _textBackgrounds)
+            text.Background = background;
+        _textBackgrounds.Clear();
+        foreach ((Control control, IBrush? background) in _controlBackgrounds)
+            if (control is Border border) border.Background = background;
+        _controlBackgrounds.Clear();
+        _customTargets.Clear();
+        _targetsByControl.Clear();
+        _isCustomTargetCurrent = null;
+        _applyCustomGeometry = null;
+    }
+
+    private sealed class DragSession
+    {
+        public LayoutTarget Target { get; }
+        public ResizeHandle? Handle { get; }
+        public Point StartPoint { get; }
+        public LayoutBounds StartBounds { get; }
+        public Config? StartConfig { get; }
+        public double StartFontSize { get; }
+        public double StartContentScale { get; }
+        public double StartRight { get; }
+        public double StartConfigLeft { get; }
+        public double StartConfigTop { get; }
+        public double StartConfigWidth { get; }
+        public double StartConfigHeight { get; }
+        public IPointer Pointer { get; }
+        public bool HasStarted { get; set; }
+        public bool GeometryChanged { get; set; }
+
+        public DragSession(
+            LayoutTarget target,
+            ResizeHandle? handle,
+            Point startPoint,
+            LayoutBounds startBounds,
+            Config? startConfig,
+            double startFontSize,
+            double startContentScale,
+            double startRight,
+            IPointer pointer)
+        {
+            Target = target;
+            Handle = handle;
+            StartPoint = startPoint;
+            StartBounds = startBounds;
+            StartConfig = startConfig;
+            StartFontSize = startFontSize;
+            StartContentScale = startContentScale;
+            StartRight = startRight;
+            StartConfigLeft = startConfig?.Left ?? double.NaN;
+            StartConfigTop = startConfig?.Top ?? double.NaN;
+            StartConfigWidth = startConfig?.Width ?? double.NaN;
+            StartConfigHeight = startConfig?.Height ?? double.NaN;
+            Pointer = pointer;
+        }
+    }
 }

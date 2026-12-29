@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         AdminTerminalPanel.FreeMoveHideCompleted += OnFreeMoveHideCompleted;
         AdminTerminalPanel.BackgroundImageRequested += OnTerminalBackgroundImageRequested;
         Closed += MainWindow_Closed;
+        Deactivated += MainWindow_Deactivated;
 
         // Tunnel keyboard input before ListBox (or another focused child) can
         // consume navigation keys. This mirrors WPF PreviewKeyDown and keeps
@@ -52,9 +53,16 @@ public partial class MainWindow : Window
     {
         // A layout drag takes precedence over click actions. The terminal and
         // custom designs likewise own their own pointer interactions.
+        if (_layoutManager?.IsEnabled == true)
+        {
+            // The manager also handles the canvas tunnel event (registered with
+            // handledEventsToo); consume here so nothing outside MainCanvas acts.
+            e.Handled = true;
+            return;
+        }
+
         if (DataContext is not MainViewModel vm ||
             AdminTerminalPanel.IsVisible ||
-            _layoutManager?.IsEnabled == true ||
             _designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true)
             return;
 
@@ -91,11 +99,16 @@ public partial class MainWindow : Window
 
     private void MainWindow_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        // Leave wheel gestures to native list/scroll surfaces, the terminal,
-        // custom interactive designs and the profile layout editor.
+        // FreeMove owns wheel input application-wide, including when the
+        // pointer is over a nested custom ScrollViewer or ListBox.
+        if (_layoutManager?.IsEnabled == true)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (DataContext is not MainViewModel vm ||
             AdminTerminalPanel.IsVisible ||
-            _layoutManager?.IsEnabled == true ||
             _designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true ||
             IsWithinListOrScrollViewer(e.Source as Visual))
         {
@@ -121,17 +134,12 @@ public partial class MainWindow : Window
 
     private void MainWindow_PreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        // Interactive custom designs (especially TextBox controls) own their
-        // own keyboard input instead of leaking keystrokes into Bible parsing.
-        if (_designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true)
-            return;
-
-        // The terminal panel owns ordinary typing and edit keys. While the
-        // overlay is visible, its own tunnel handler owns
-        // terminal shortcuts and the main Bible command parser stays inactive.
+        // The terminal overlay has priority over ordinary application input.
         if (AdminTerminalPanel.IsVisible)
             return;
 
+        // FreeMove must be checked before custom-control focus. A focused
+        // TextBox must not be able to swallow Escape or receive editor keystrokes.
         if (_layoutManager?.IsEnabled == true)
         {
             if (e.Key == Key.Q && e.KeyModifiers.HasFlag(KeyModifiers.Control))
@@ -147,11 +155,17 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
+
             // Freemove owns all application keys until Escape; do not leak them
-            // into the Bible's navigation parser.
+            // into the Bible parser or allow custom controls to process them.
             e.Handled = true;
             return;
         }
+
+        // Outside FreeMove, interactive custom designs retain normal keyboard
+        // input (notably caret editing in their TextBoxes).
+        if (_designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true)
+            return;
 
         if (DataContext is MainViewModel vm)
             vm.HandleKeyPress(e);
@@ -471,6 +485,9 @@ public partial class MainWindow : Window
 
     private void OnProfileChanged()
     {
+        // Dispose references to the previous profile's controls before the
+        // renderer detaches and replaces them.
+        _layoutManager?.InvalidateForProfileChange();
         _layoutManager?.RefreshProfile();
         if (DataContext is MainViewModel vm)
             RefreshProfileDesigns(vm);
@@ -479,8 +496,17 @@ public partial class MainWindow : Window
     private void RefreshProfileDesigns(MainViewModel viewModel)
     {
         _designRenderer ??= new CustomDesignRenderer(MainCanvas);
+        _layoutManager?.SetCustomDesignTargets(Array.Empty<(DesignElement Design, Control Control)>(),
+            _designRenderer.IsCurrent, _designRenderer.ApplyGeometry);
         _designRenderer.Refresh(viewModel.CurrentDesigns, viewModel.GetLayoutConfig(UserInterface.GuidedHud));
+        _layoutManager?.SetCustomDesignTargets(_designRenderer.LayoutTargets,
+            _designRenderer.IsCurrent, _designRenderer.ApplyGeometry);
         RefreshAllAnimationTargets();
+    }
+
+    private void MainWindow_Deactivated(object? sender, EventArgs e)
+    {
+        _layoutManager?.HandleWindowDeactivated();
     }
 
     private void OnTerminalPanelCloseAnimationCompleted()
@@ -495,6 +521,9 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, System.EventArgs e)
     {
         AdminTerminalPanel.BackgroundImageRequested -= OnTerminalBackgroundImageRequested;
+        Deactivated -= MainWindow_Deactivated;
+        _layoutManager?.Dispose();
+        _layoutManager = null;
         _controlAnimator.Dispose();
         _designRenderer?.Dispose();
         _designRenderer = null;
