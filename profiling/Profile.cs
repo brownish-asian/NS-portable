@@ -8,9 +8,20 @@ namespace navigationshurely.profiling;
 public sealed class Profile : StorageFacility
 {
     public const string KeyboardConfigurationFileName = "keybindings.conf";
+    public const string ClickConfigurationFileName = "click.conf";
     private const string DefaultKeyboardConfiguration =
         "# NavigationShurely Keyboard Configuration\n" +
         "# Lines: bind <action-id> <gesture> [context] | unbind <action-id>\n";
+    private const string DefaultClickConfiguration =
+        "# NavigationShurely Click Configuration\n" +
+        "# Syntax: bind <control> <left|right> <action> [argument]\n" +
+        "# Controls: titlebox translationbox versebox aliasbox frequencybox hintbox\n" +
+        "# Actions: close | toggle-ui | toggle-hints | hide | switch-translation |\n" +
+        "#          font-increase <amount> | font-decrease <amount> | open-terminal |\n" +
+        "#          next-profile | switch-profile <profile-name>\n" +
+        "# Examples: bind titlebox left toggle-ui\n" +
+        "#           bind titlebox right open-terminal\n" +
+        "#           bind versebox left font-increase 2\n";
 
     /// <summary>The profile-owned, human-editable keyboard configuration file.</summary>
     public TextFile KeyboardConfigurationFile
@@ -32,6 +43,26 @@ public sealed class Profile : StorageFacility
 
     /// <summary>Ensures legacy snapshots and profile resets own the keyboard file.</summary>
     internal void EnsureKeyboardConfigurationFile() => _ = KeyboardConfigurationFile;
+
+    /// <summary>The profile-owned, human-editable left/right click configuration.</summary>
+    public TextFile ClickConfigurationFile
+    {
+        get
+        {
+            if (GetData(ClickConfigurationFileName) is TextFile existing)
+                return existing;
+
+            Data? conflictingEntry = GetData(ClickConfigurationFileName);
+            if (conflictingEntry is not null)
+                RemoveData(conflictingEntry);
+
+            var created = new TextFile(ClickConfigurationFileName, DefaultClickConfiguration);
+            AddData(created);
+            return created;
+        }
+    }
+
+    internal void EnsureClickConfigurationFile() => _ = ClickConfigurationFile;
 
     /// <summary>The profile's currently selected background. Full file paths or builtin:&lt;asset&gt; tokens are supported.</summary>
     public string BackgroundImagePath { get; set; } = string.Empty;
@@ -175,5 +206,6 @@ public sealed class Profile : StorageFacility
         AnimationDefaultsInitialized = false;
         EnsureDefaultAnimations();
         EnsureKeyboardConfigurationFile();
+        EnsureClickConfigurationFile();
     }
 }

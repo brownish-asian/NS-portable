@@ -9,6 +9,7 @@ using navigationshurely.profiling;
 using navigationshurely.security;
 using navigationshurely.admininput;
 using navigationshurely.keyboard;
+using navigationshurely.click;
 
 namespace navigationshurely.terminal;
 
@@ -76,12 +77,13 @@ public partial class TerminalViewModel : ObservableObject, IDisposable
         Action<string>? aliasRemovalHandler = null,
         int scrollSpeed = 1,
         KeyboardCommandService? keyboardCommandService = null,
-        bool automaticVerseFittingEnabled = true)
+        bool automaticVerseFittingEnabled = true,
+        ClickConfigurationManager? clickConfigurationManager = null)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _securitySession = new AdminSecuritySession(security ?? throw new ArgumentNullException(nameof(security)));
         _librarian = _profiles.Librarian;
-        _processor = new Processor(_librarian, GetHistoryText, keyboardCommandService)
+        _processor = new Processor(_librarian, GetHistoryText, keyboardCommandService, clickConfigurationManager)
         {
             InstantSearchEnabled = instantSearchEnabled,
             ScrollWheelNavigationEnabled = scrollWheelNavigationEnabled,

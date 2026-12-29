@@ -213,7 +213,10 @@ public sealed class Config : Data
             case UserInterface.TitleBox: Left = 96; Top = 90; FontSize = 70; break;
             case UserInterface.TranslationBox: Left = 96; Top = 162; FontSize = 40; Foreground = "#FFEEFF36"; break;
             case UserInterface.FrequencyBox: Left = 1650; Top = 900; Width = 240; FontSize = 17; Foreground = "#FF9FCBDF"; break;
-            case UserInterface.AliasBox: Left = 100; Top = 1040; Width = 1920; FontSize = 17; Foreground = "#FF54C8FF"; break;
+            // AliasBox measures to its text. A fixed 1920px width makes its
+            // layout-edit bounds span the full canvas even though the label is short.
+            case UserInterface.AliasBox: Left = 100; Top = 1040; Width = double.NaN; FontSize = 17; Foreground = "#FF54C8FF"; break;
+            case UserInterface.HintBox: Left = 100; Top = 1010; FontSize = 25; Foreground = "#FFFFFFFF"; break;
             case UserInterface.ModeBox: Right = 40; Top = 940; Width = 300; FontSize = 24; TextAlignment = "Right"; break;
             case UserInterface.VerseBox: Left = 96; Top = 230; Width = 1728; Height = 800; FontSize = 90; TextAlignment = "Center"; break;
             case UserInterface.GuidedHud: Left = 1400; Top = 972; Width = 480; Height = 108; Foreground = "#FF000000"; Background = "#00000000"; BorderBrush = "#FF68788C"; Accent = "#FFE5B94F"; break;

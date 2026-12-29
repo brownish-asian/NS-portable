@@ -22,6 +22,7 @@ using navigationshurely.profiling;
 using navigationshurely.terminal;
 using navigationshurely.security;
 using navigationshurely.keyboard;
+using navigationshurely.click;
 
 namespace navigationshurely.ViewModels;
 
@@ -139,6 +140,7 @@ public partial class MainViewModel : ViewModelBase
     private readonly ProfileManager _profileManager;
     private readonly MapService _keyboardMapService;
     private readonly KeyboardCommandService _keyboardCommandService;
+    private readonly ClickConfigurationManager _clickConfigurationManager;
     private readonly Resolver _keyboardResolver;
     private readonly object _settingsSaveSync = new();
     private readonly SemaphoreSlim _settingsWriteGate = new(1, 1);
@@ -208,6 +210,7 @@ public partial class MainViewModel : ViewModelBase
     public bool RightListSurfaceIsVisible => IsLayoutEditing || (RightListIsVisible && IsProfileVisible(UserInterface.RightList));
     public bool FrequencyBoxIsVisible => IsLayoutEditing || (SearchSummaryIsVisible && IsProfileVisible(UserInterface.FrequencyBox));
     public bool AliasBoxIsVisible => IsLayoutEditing || (GlobalUiVisible && IsProfileVisible(UserInterface.AliasBox));
+    public bool HintBoxIsVisible => IsLayoutEditing || (HintsAreVisible && IsProfileVisible(UserInterface.HintBox));
     public bool BottomListSurfaceIsVisible => IsLayoutEditing || (BottomListIsVisible && IsProfileVisible(UserInterface.BottomList));
     public bool GuidedSearchSurfaceIsVisible => IsLayoutEditing || (GuidedSearchPanelIsVisible && IsProfileVisible(UserInterface.GuidedSearchBox));
     public bool BufferBoxIsVisible => IsLayoutEditing || (ClassicUiIsVisible && IsProfileVisible(UserInterface.BufferBox));
@@ -368,6 +371,7 @@ public partial class MainViewModel : ViewModelBase
     private bool _searchSummaryIsVisible;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HintBoxIsVisible))]
     private bool _hintsAreVisible = true;
 
     [ObservableProperty]
@@ -380,6 +384,7 @@ public partial class MainViewModel : ViewModelBase
     private bool _isLayoutEditing;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HintBoxIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedHudIsVisible))]
     [NotifyPropertyChangedFor(nameof(GuidedHudSurfaceIsVisible))]
     [NotifyPropertyChangedFor(nameof(ClassicUiIsVisible))]
@@ -457,6 +462,8 @@ public partial class MainViewModel : ViewModelBase
         // owns its own atomic snapshot so shell files cannot corrupt settings.json.
         _profileManager = new ProfileManager(new Librarian("home"));
         _profileManager.Librarian.ProfileChanged += OnTerminalProfileChanged;
+        _clickConfigurationManager = new ClickConfigurationManager(_profileManager.Librarian);
+        _clickConfigurationManager.ConfigurationChanged += OnClickConfigurationChanged;
 
         _backgroundIndex = FindBackgroundIndex(savedSettings.LastBackgroundAssetName);
         IsClassicLayout = savedSettings.LastPreferredLayout == 1;
@@ -552,12 +559,136 @@ public partial class MainViewModel : ViewModelBase
             aliasRemovalHandler: RemoveAlias,
             scrollSpeed: _scrollSpeed,
             keyboardCommandService: _keyboardCommandService,
-            automaticVerseFittingEnabled: _automaticVerseFittingEnabled);
+            automaticVerseFittingEnabled: _automaticVerseFittingEnabled,
+            clickConfigurationManager: _clickConfigurationManager);
         terminal.InstantSearchChanged += SetInstantSearchEnabled;
         terminal.ScrollWheelNavigationChanged += SetScrollWheelNavigationEnabled;
         terminal.ScrollSpeedChanged += SetScrollSpeed;
         terminal.AutomaticVerseFittingChanged += SetAutomaticVerseFittingEnabled;
         return terminal;
+    }
+
+    /// <summary>Runs the active profile's action for a left/right click on a built-in surface.</summary>
+    public bool HandleControlClick(UserInterface control, ClickMouseButton button)
+    {
+        if (!_clickConfigurationManager.TryGetBinding(control, button, out ClickBinding binding))
+            return false;
+
+        switch (binding.Action)
+        {
+            case ClickActionKind.CloseApplication:
+                ExitRequested?.Invoke();
+                break;
+            case ClickActionKind.ToggleGlobalUi:
+                _navigator.ToggleGlobalUi();
+                break;
+            case ClickActionKind.ToggleHints:
+                ToggleNavigationHints();
+                break;
+            case ClickActionKind.HideControl:
+                HideClickControl(control);
+                break;
+            case ClickActionKind.SwitchTranslation:
+                _navigator.SwitchTranslation();
+                _verseAliasNeedsRefresh = true;
+                InterfaceUpdate();
+                QueueNavigationSettingsSave();
+                break;
+            case ClickActionKind.IncreaseFontSize:
+                ChangeClickFontSize(control, binding.Amount ?? 2, increase: true);
+                break;
+            case ClickActionKind.DecreaseFontSize:
+                ChangeClickFontSize(control, binding.Amount ?? 2, increase: false);
+                break;
+            case ClickActionKind.OpenTerminal:
+                // Match the keyboard OpenTerminal action: click bindings must
+                // never bypass the account's persisted administrator grant.
+                if (_adminSecurityService.IsAdminVerifiedForCurrentUser)
+                    AdminTerminalOpenRequested?.Invoke();
+                else
+                    Debug.WriteLine("Click action 'open-terminal' was blocked: administrator verification is required.");
+                break;
+            case ClickActionKind.NextProfile:
+                SelectNextProfile();
+                break;
+            case ClickActionKind.SwitchProfile:
+                SelectProfileFromClick(binding.ProfileName ?? string.Empty);
+                break;
+            default:
+                return false;
+        }
+
+        return true;
+    }
+
+    private void HideClickControl(UserInterface control)
+    {
+        Config config = _profileManager.CurrentProfile.GetControlConfig(control);
+        if (!config.IsVisible)
+            return;
+
+        config.IsVisible = false;
+        NotifyControlVisibilityChanged(control);
+        ProfileChanged?.Invoke();
+        SaveProfiles();
+    }
+
+    private void ChangeClickFontSize(UserInterface control, double amount, bool increase)
+    {
+        if (!double.IsFinite(amount) || amount <= 0)
+            return;
+
+        double delta = increase ? amount : -amount;
+        if (control == UserInterface.VerseBox)
+        {
+            ResizeVerseTextBy(delta);
+            return;
+        }
+
+        Config config = _profileManager.CurrentProfile.GetControlConfig(control);
+        double next = Math.Clamp(config.FontSize + delta, 6, 240);
+        if (Math.Abs(next - config.FontSize) < 0.001)
+            return;
+
+        config.FontSize = next;
+        ProfileChanged?.Invoke();
+        SaveProfiles();
+    }
+
+    private void NotifyControlVisibilityChanged(UserInterface control)
+    {
+        switch (control)
+        {
+            case UserInterface.TitleBox: OnPropertyChanged(nameof(TitleBoxIsVisible)); break;
+            case UserInterface.TranslationBox: OnPropertyChanged(nameof(TranslationBoxIsVisible)); break;
+            case UserInterface.VerseBox: OnPropertyChanged(nameof(VerseBoxIsVisible)); break;
+            case UserInterface.AliasBox: OnPropertyChanged(nameof(AliasBoxIsVisible)); break;
+            case UserInterface.FrequencyBox: OnPropertyChanged(nameof(FrequencyBoxIsVisible)); break;
+            case UserInterface.HintBox: OnPropertyChanged(nameof(HintBoxIsVisible)); break;
+        }
+    }
+
+    private void SelectNextProfile()
+    {
+        Profile[] profiles = _profileManager.Librarian.Children.OfType<Profile>()
+            .OrderBy(profile => profile.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (profiles.Length < 2)
+            return;
+
+        int currentIndex = Array.FindIndex(profiles, profile =>
+            ReferenceEquals(profile, _profileManager.CurrentProfile));
+        int nextIndex = (currentIndex + 1 + profiles.Length) % profiles.Length;
+        _profileManager.Librarian.SelectProfile(profiles[nextIndex].Name);
+    }
+
+    private void SelectProfileFromClick(string profileName)
+    {
+        if (string.IsNullOrWhiteSpace(profileName))
+            return;
+        string result = _profileManager.Librarian.SelectProfile(profileName);
+        if (!string.IsNullOrEmpty(result))
+            Debug.WriteLine($"Click action could not switch profile: {result}");
     }
 
     public bool InstantSearchEnabled => _instantSearchEnabled;
@@ -623,6 +754,7 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(RightListSurfaceIsVisible));
         OnPropertyChanged(nameof(FrequencyBoxIsVisible));
         OnPropertyChanged(nameof(AliasBoxIsVisible));
+        OnPropertyChanged(nameof(HintBoxIsVisible));
         OnPropertyChanged(nameof(BottomListSurfaceIsVisible));
         OnPropertyChanged(nameof(GuidedSearchSurfaceIsVisible));
         OnPropertyChanged(nameof(BufferBoxIsVisible));
@@ -638,6 +770,8 @@ public partial class MainViewModel : ViewModelBase
         catch (Exception ex) { Debug.WriteLine($"Terminal profiles could not be saved: {ex}"); }
     }
 
+    private void OnClickConfigurationChanged() => SaveProfiles();
+
     private void OnTerminalProfileChanged(Profile profile)
     {
         SetBackgroundImage();
@@ -650,6 +784,7 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(RightListSurfaceIsVisible));
         OnPropertyChanged(nameof(FrequencyBoxIsVisible));
         OnPropertyChanged(nameof(AliasBoxIsVisible));
+        OnPropertyChanged(nameof(HintBoxIsVisible));
         OnPropertyChanged(nameof(BottomListSurfaceIsVisible));
         OnPropertyChanged(nameof(GuidedSearchSurfaceIsVisible));
         OnPropertyChanged(nameof(BufferBoxIsVisible));
@@ -891,7 +1026,7 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private void ToggleNavigationHints()
+    public void ToggleNavigationHints()
     {
         _optionsVisible = !_optionsVisible;
         if (!_optionsVisible)
@@ -1766,6 +1901,8 @@ public partial class MainViewModel : ViewModelBase
         _profileManager.Librarian.ProfileChanged -= OnTerminalProfileChanged;
         _keyboardMapService.ActiveMapChanged -= OnKeyboardMapChanged;
         _keyboardCommandService.Dispose();
+        _clickConfigurationManager.ConfigurationChanged -= OnClickConfigurationChanged;
+        _clickConfigurationManager.Dispose();
         BackgroundImage = null;
         foreach (BackgroundCacheEntry entry in _backgroundCacheLru)
             entry.Bitmap.Dispose();
@@ -2345,6 +2482,14 @@ public partial class MainViewModel : ViewModelBase
         if (direction == 0)
             return;
 
+        ResizeVerseTextBy(direction * VerseFontSizeStep);
+    }
+
+    private void ResizeVerseTextBy(double delta)
+    {
+        if (!double.IsFinite(delta) || Math.Abs(delta) < 0.001)
+            return;
+
         // In auto mode, keep the manual adjustment as an offset on future
         // exact-fit results. In manual mode, the selected size simply carries
         // across verses without invoking the measurement pipeline.
@@ -2352,7 +2497,7 @@ public partial class MainViewModel : ViewModelBase
             ? MinVerseFontSize
             : MinManualVerseFontSize;
         double nextSize = Math.Clamp(
-            VerseSize + (direction * VerseFontSizeStep),
+            VerseSize + delta,
             minimumSize,
             MaxManualVerseFontSize);
         if (Math.Abs(nextSize - VerseSize) < 0.001)

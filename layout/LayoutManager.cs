@@ -211,9 +211,9 @@ public sealed class LayoutManager
         else
         {
             LayoutBounds moved = LayoutGeometry.Move(session.StartBounds, dx, dy, _canvas.Width, _canvas.Height);
-            bool title = session.Control == UserInterface.TitleBox;
-            double width = title || double.IsNaN(session.StartConfig.Width) ? double.NaN : moved.Width;
-            double height = title || double.IsNaN(session.StartConfig.Height) ? double.NaN : moved.Height;
+            bool naturalSize = session.Control is UserInterface.TitleBox or UserInterface.AliasBox;
+            double width = naturalSize || double.IsNaN(session.StartConfig.Width) ? double.NaN : moved.Width;
+            double height = naturalSize || double.IsNaN(session.StartConfig.Height) ? double.NaN : moved.Height;
             session.StartConfig.SetLayout(moved.Left, moved.Top, width, height,
                 right: GetRightAnchor(session.Control, session.StartConfig, moved));
         }
@@ -267,7 +267,15 @@ public sealed class LayoutManager
             return;
         }
 
-        if (session.Control is UserInterface.TranslationBox or UserInterface.FrequencyBox or UserInterface.AliasBox or UserInterface.ModeBox)
+        if (session.Control == UserInterface.AliasBox)
+        {
+            // AliasBox remains content-sized even after a layout-editor resize;
+            // the gesture changes its font size rather than pinning its width.
+            double fontSize = Math.Clamp(session.StartFontSize * scale, 6, 240);
+            session.StartConfig.SetLayout(bounds.Left, bounds.Top, double.NaN, double.NaN,
+                fontSize: fontSize);
+        }
+        else if (session.Control is UserInterface.TranslationBox or UserInterface.FrequencyBox or UserInterface.ModeBox)
         {
             double fontSize = Math.Clamp(session.StartFontSize * scale, 6, 240);
             session.StartConfig.SetLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
@@ -289,14 +297,16 @@ public sealed class LayoutManager
     private LayoutBounds GetCurrentBounds(UserInterface id, Config config)
     {
         Control control = _surfaces[id];
-        bool naturalTitle = id == UserInterface.TitleBox;
-        double width = naturalTitle || double.IsNaN(config.Width) ? ActualDimension(control.Bounds.Width) : config.Width;
-        double height = naturalTitle || double.IsNaN(config.Height) ? ActualDimension(control.Bounds.Height) : config.Height;
+        bool naturalSize = id is UserInterface.TitleBox or UserInterface.AliasBox;
+        double width = naturalSize || double.IsNaN(config.Width) ? ActualDimension(control.Bounds.Width) : config.Width;
+        double height = naturalSize || double.IsNaN(config.Height) ? ActualDimension(control.Bounds.Height) : config.Height;
 
         bool textRegion = control is TextBlock;
         (double minWidth, double minHeight) = MinimumSize(id);
-        if (textRegion && width <= 1) width = Math.Max(minWidth, config.FontSize * 8);
-        if (textRegion && height <= 1) height = Math.Max(minHeight, config.FontSize * 1.5);
+        if (textRegion && width <= 1)
+            width = id == UserInterface.AliasBox ? minWidth : Math.Max(minWidth, config.FontSize * 8);
+        if (textRegion && height <= 1)
+            height = Math.Max(minHeight, config.FontSize * 1.5);
 
         bool rightAnchored = UsesRightAnchor(id);
         double left = rightAnchored
@@ -377,8 +387,10 @@ public sealed class LayoutManager
         }
         Canvas.SetTop(control, config.Top);
 
-        if (id == UserInterface.TitleBox)
+        if (id is UserInterface.TitleBox or UserInterface.AliasBox)
         {
+            // Both labels are sized to their current text. AliasBox must not
+            // inherit an old fixed-width config after its alias text changes.
             control.Width = double.NaN;
             control.Height = double.NaN;
         }
@@ -517,7 +529,10 @@ public sealed class LayoutManager
         UserInterface.TitleBox => (1, 1),
         UserInterface.TranslationBox => (90, 26),
         UserInterface.FrequencyBox => (90, 24),
-        UserInterface.AliasBox => (160, 24),
+        // AliasBox is intrinsically sized to its text; a 160px minimum would
+        // make the edit outline wider than the actual label.
+        UserInterface.AliasBox => (1, 24),
+        UserInterface.HintBox => (1, 24),
         UserInterface.ModeBox => (80, 28),
         UserInterface.VerseBox => (240, 120),
         UserInterface.GuidedHud => (120, 36),

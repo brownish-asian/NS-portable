@@ -377,7 +377,7 @@
                     IsVisible="{Binding AliasBoxIsVisible}"
                     Text="{Binding AliasText}"
                     TextAlignment="Center"
-                    TextWrapping="Wrap" />
+                    TextWrapping="NoWrap" />
 
                 <!--
                     The horizontal bottom list switches between active search
@@ -540,17 +540,14 @@
                         </TextBlock.Styles>
                     </TextBlock>
                 </Border>
-                <StackPanel
+                <TextBlock
+                    x:Name="HintBoxOne"
                     Canvas.Left="100"
                     Canvas.Top="1010"
-                    Orientation="Vertical"
-                    Spacing="5">
-                    <TextBlock
-                        x:Name="HintBoxOne"
-                        FontSize="25"
-                        IsVisible="{Binding HintsAreVisible}"
-                        Text="{Binding HintTextOne}" />
-                </StackPanel>
+                    FontSize="25"
+                    IsVisible="{Binding HintBoxIsVisible}"
+                    Text="{Binding HintTextOne}"
+                    TextWrapping="NoWrap" />
                 <Grid
                     x:Name="guidedHudRegion"
                     Canvas.Left="1400"

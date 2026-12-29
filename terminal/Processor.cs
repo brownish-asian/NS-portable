@@ -9,6 +9,7 @@ using navigationshurely.data;
 using navigationshurely.layout;
 using navigationshurely.profiling;
 using navigationshurely.keyboard;
+using navigationshurely.click;
 
 namespace navigationshurely.terminal;
 
@@ -20,6 +21,7 @@ public sealed class Processor
     private readonly Tokeniser _tokeniser = new();
     private readonly Func<string> _historyProvider;
     private readonly KeyboardCommandService? _keyboardCommandService;
+    private readonly ClickConfigurationManager? _clickConfigurationManager;
     private bool _stopProcessing;
     private string _response = string.Empty;
     private sealed record PendingAliasChange(string Alias, int TargetReference, bool IsRemoval);
@@ -55,11 +57,13 @@ public sealed class Processor
     public Processor(
         Librarian librarian,
         Func<string>? historyProvider = null,
-        KeyboardCommandService? keyboardCommandService = null)
+        KeyboardCommandService? keyboardCommandService = null,
+        ClickConfigurationManager? clickConfigurationManager = null)
     {
         _librarian = librarian ?? throw new ArgumentNullException(nameof(librarian));
         _historyProvider = historyProvider ?? (() => string.Empty);
         _keyboardCommandService = keyboardCommandService;
+        _clickConfigurationManager = clickConfigurationManager;
         _shiftManager = new ShiftManager(librarian);
     }
 
@@ -147,6 +151,8 @@ public sealed class Processor
             case "man": return Manual(args);
             case "key": return _keyboardCommandService?.Execute(args)
                 ?? "key: keyboard configuration service is unavailable.";
+            case "click": return _clickConfigurationManager?.Execute(args)
+                ?? "click: click configuration service is unavailable.";
             case "history": return args.Count == 0 ? _historyProvider() : "Usage: history";
             case "whoami": return args.Count == 0 ? "admin" : "whoami: too many arguments.";
             case "neofetch": return args.Count == 0 ? TerminalMessageCatalog.NeofetchMessage : "Usage: neofetch";
@@ -289,11 +295,12 @@ public sealed class Processor
         if (args.Count != 1)
             return "Usage: vim [filename]";
 
-        // keybindings.conf is profile-owned, not a file in /home itself. Make
-        // the common `vim keybindings.conf` spelling resolve to the active
-        // profile even when the shell's current directory is /home.
-        string path = args[0].Equals(Profile.KeyboardConfigurationFileName, StringComparison.Ordinal)
-            ? "~/" + Profile.KeyboardConfigurationFileName
+        // These editable configuration files are profile-owned, not files in
+        // /home itself. Make their short names resolve to the active profile
+        // even when the shell's current directory is /home.
+        string path = args[0].Equals(Profile.KeyboardConfigurationFileName, StringComparison.Ordinal) ||
+                      args[0].Equals(Profile.ClickConfigurationFileName, StringComparison.Ordinal)
+            ? "~/" + args[0]
             : args[0];
         if (!_librarian.TryOpenForEditing(path, out string content, out string error))
             return error;
@@ -932,7 +939,7 @@ public sealed class Processor
     private static bool IsBuiltInAnimationTarget(string value)
     {
         string[] names =
-        ["titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox",
+        ["titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "hintbox", "modebox",
          "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox"];
         return names.Contains(value.Replace("_", string.Empty).Replace("-", string.Empty), StringComparer.OrdinalIgnoreCase);
     }
@@ -1044,6 +1051,7 @@ public sealed class Processor
             "Files: touch, cat, echo, rm [-rf], cp [-r], mv, stat, basename, dirname, grep, head, tail, wc",
             "Profiles: profiles, mkprofile, useprofile, reset [profile_name|--all]",
             "Keyboard: key list [--all|context], show <action-id>, bind|set <action-id> <gesture>, unbind|reset <action-id>, reset --all, conflicts, reload, validate",
+            "Mouse clicks: click list | show [control] [left|right] | set <control> <left|right> <action> [argument] | clear <control> <left|right> | reset | reload | validate",
             "Layout: pstn <control> [--x n] [--y n], shift <control> [--dx n] [--dy n], colour <control> [--foreground c] [--background c] [--border c] [--accent c], freemove",
             "Editor: vim <filename> (Normal / Insert / :command modes; /pattern and ?pattern search, n/N repeat)",
             "Animations: animate list | add <target|all> <trigger|all> <effect> [duration-ms] | remove|clear <target> [trigger].",
@@ -1070,6 +1078,7 @@ public sealed class Processor
             "useprofile" => "useprofile [name]\nSwitches to a profile and makes it the working directory.",
             "reset" => "reset [profile_name|--all]\nRestores a profile's default configurations, or resets the entire virtual filesystem.",
             "key" => "key list [--all|context]\nLists configured keyboard actions, optionally including unbound actions or filtering by context.\nkey show <action-id>\nShows an action's name, contexts, configured bindings and factory defaults.\nkey bind <action-id> <gesture>\nAdds a gesture in every context available to the action.\nkey set <action-id> <gesture>\nReplaces the action's configured gestures.\nkey unbind <action-id>\nExplicitly removes all bindings for the action.\nkey reset <action-id> | key reset --all\nRestores one action or the complete factory keyboard map.\nkey conflicts | key reload | key validate\nLists collisions, reloads the active profile's keybindings.conf, or reports malformed directives and unresolved action IDs.\nGestures use physical Avalonia key names, such as Ctrl+T, Shift+OemQuestion, F2 or J. The profile file is editable with `vim keybindings.conf`.",
+            "click" => "click list\nLists the active profile's left/right click bindings.\nclick show [control] [left|right]\nShows one control's mappings or one mouse-button mapping.\nclick set <control> <left|right> <action> [argument]\nSets or replaces one mapping. Actions: close, toggle-ui, toggle-hints, hide, switch-translation, font-increase <amount>, font-decrease <amount>, open-terminal, next-profile, switch-profile <profile-name>. Font increments are finite values from 0.1 to 100. Profile names must match the exact name shown by `profiles`; quote names containing spaces or shell punctuation (Tab completion inserts the quotes).\nclick clear <control> <left|right> | click reset\nRemoves one mapping or all mappings for the active profile. `click reload` reloads click.conf; `click validate` checks it. Edit `click.conf` with `vim click.conf`; valid saves activate immediately. Invalid edits keep the last valid bindings active until corrected. `open-terminal` still requires administrator verification for the current account. Controls: titlebox, translationbox, versebox, aliasbox, frequencybox and hintbox. Restore a hidden control by setting Visibility=Visible in its control .config file.",
             "pstn" => "pstn <control> [--x left] [--y top]\nSets one or both absolute coordinates.\nExample: pstn TitleBox --x 100 --y 90",
             "shift" => "shift <control> [--dx deltaX] [--dy deltaY]\nMoves a configured surface relative to its current position.\nExample: shift VerseBox --dx 30 --dy -10",
             "colour" => "colour <control> [--foreground colour] [--background colour] [--border colour] [--accent colour]\nSet one or more colours using #RRGGBB or #AARRGGBB.",
@@ -1085,7 +1094,7 @@ public sealed class Processor
             "instant-search" => "Enables or disables automatic Bible searches as a complete search draft changes. Usage: instant-search [on|off|toggle|status]; aliases: instantsearch, isearch.",
             "scroll" or "scrollwheel" or "scroll-wheel" or "wheel" => "scroll [on|off|toggle|status]\nscroll speed [1-20]\nWhen enabled, the mouse wheel navigates books, chapters or verses according to the active B/C/V navigation mode. Scrolling inside lists and ScrollViewers is left alone. Speed is a multiplier from 1 to 20. The older scrollwheel, scroll-wheel and wheel command names remain accepted as aliases.",
             "fitting" => "fitting [auto|manual|status]\nAuto (the default) fits each new verse to the verse box. Manual skips automatic fitting while verses change, keeping the current size for smooth rapid navigation. Ctrl+R explicitly refits the currently displayed verse without changing the selected fitting mode; in manual mode this is a one-off fit and the resulting size carries to later verses. Ctrl+, decreases the verse font by 2; Ctrl+. increases it by 2. All three shortcuts work in every main navigation and Search parser state.",
-            "animate" => "animate list\nLists the active profile's navigation animation rules.\nanimate add <target|all> <trigger|all> <effect> [duration-ms]\nAdds or replaces a rule. Triggers: all, b, c, v, s, query, filter, choice. Effects: fade, pulse, zoom, slide-left, slide-right, bounce, rotate. Duration defaults to 350ms and must be 50-10000ms.\nanimate remove <target> [trigger] (also accepted: clear)\nRemoves a rule for a target, optionally limited to one trigger. Targets: titlebox, translationbox, versebox, frequencybox, aliasbox, modebox, rightlist, bottomlist, guidedhud, guidedsearchbox, bufferbox, all, or a custom design name.",
+            "animate" => "animate list\nLists the active profile's navigation animation rules.\nanimate add <target|all> <trigger|all> <effect> [duration-ms]\nAdds or replaces a rule. Triggers: all, b, c, v, s, query, filter, choice. Effects: fade, pulse, zoom, slide-left, slide-right, bounce, rotate. Duration defaults to 350ms and must be 50-10000ms.\nanimate remove <target> [trigger] (also accepted: clear)\nRemoves a rule for a target, optionally limited to one trigger. Targets: titlebox, translationbox, versebox, frequencybox, aliasbox, hintbox, modebox, rightlist, bottomlist, guidedhud, guidedsearchbox, bufferbox, all, or a custom design name.",
             "alias" => "alias this <four-letter-alias> (or alias <four-letter-alias>)\nAssigns the alias to the currently displayed verse after a separate y/n confirmation.\nalias remove <four-letter-alias>\nRemoves an existing alias after confirmation. Requires verified administrator privilege. The four-letter alias must use lowercase a-z.",
             _ => $"No manual entry for '{args[0]}'."
         };

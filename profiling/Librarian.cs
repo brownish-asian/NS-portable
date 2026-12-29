@@ -232,6 +232,9 @@ public sealed class Librarian : StorageFacility
         if (item is TextFile requiredFile && item.GetOwner() is Profile &&
             string.Equals(requiredFile.Title, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
             return "rm: keybindings.conf is required by the profile keyboard system.";
+        if (item is TextFile requiredClickFile && item.GetOwner() is Profile &&
+            string.Equals(requiredClickFile.Title, Profile.ClickConfigurationFileName, StringComparison.Ordinal))
+            return "rm: click.conf is required by the profile click system.";
         if (item is StorageFacility directory && IsWithin(_workingDirectory, directory)) return "rm: cannot remove the current directory or one of its parents.";
         if (item is StorageFacility && !recursive) return $"rm: '{path}' is a directory. Use -r to remove it.";
         if (item.GetOwner() is not StorageFacility parent) return "rm: cannot find the containing directory.";
@@ -303,6 +306,9 @@ public sealed class Librarian : StorageFacility
         if (source is TextFile keyboardFile && source.GetOwner() is Profile &&
             string.Equals(keyboardFile.Title, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
             return "mv: keybindings.conf must remain in its profile root.";
+        if (source is TextFile clickFile && source.GetOwner() is Profile &&
+            string.Equals(clickFile.Title, Profile.ClickConfigurationFileName, StringComparison.Ordinal))
+            return "mv: click.conf must remain in its profile root.";
         if (source is StorageFacility sourceDir && IsWithin(_workingDirectory, sourceDir)) return "mv: cannot move the current directory or one of its parents.";
         if (!TryGetDestination(source, destinationPath, out StorageFacility? destination, out string name, out error)) return $"mv: {error}";
         Data? collision = destination!.GetData(name);
@@ -436,7 +442,17 @@ public sealed class Librarian : StorageFacility
     {
         foreach (UserInterface control in Enum.GetValues(typeof(UserInterface)))
             if (profile.AskForConfig(control.ToString()) == null) profile.AddData(new Config(control));
+
+        // AliasBox is always intrinsically measured from its text. Older
+        // snapshots stored a canvas-wide width, which made the hit/layout
+        // surface much larger than the visible alias. Normalize that legacy
+        // value when restoring a profile; subsequent saves persist Auto.
+        Config aliasConfig = profile.GetControlConfig(UserInterface.AliasBox);
+        if (!double.IsNaN(aliasConfig.Width))
+            aliasConfig.Width = double.NaN;
+
         profile.EnsureKeyboardConfigurationFile();
+        profile.EnsureClickConfigurationFile();
     }
 
     private void NotifyProfileTextFileChanged(TextFile file)
@@ -605,7 +621,8 @@ public sealed class Librarian : StorageFacility
     private bool TryGetStartingDirectory(ref string? path, [NotNullWhen(true)] out StorageFacility? start, out string error)
     {
         error = string.Empty; path = (path ?? string.Empty).Replace('\\', '/');
-        if (string.Equals(path, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal))
+        if (string.Equals(path, Profile.KeyboardConfigurationFileName, StringComparison.Ordinal) ||
+            string.Equals(path, Profile.ClickConfigurationFileName, StringComparison.Ordinal))
         {
             start = _currentProfile;
             return true;

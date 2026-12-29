@@ -78,6 +78,16 @@ public class Navigator
     public Verse CurrentVerse { get; private set; }
     public int BookmarkVersion { get; private set; }
 
+    /// <summary>Uses the same global-UI state path as the ;0 navigation command.</summary>
+    public void ToggleGlobalUi()
+    {
+        isGlobalUiVisible = !isGlobalUiVisible;
+        SearchUiVisibilityChanged?.Invoke(isGlobalUiVisible);
+    }
+
+    /// <summary>Uses the same built-in English/Tagalog toggle as the ;x command.</summary>
+    public void SwitchTranslation() => TranslationChange();
+
     public Navigator(
         BibleDatabase database,
         Dictionary<int, VerseReference> markedVerses,
@@ -290,8 +300,7 @@ public class Navigator
                         break;
 
                     case 300:
-                        isGlobalUiVisible = !isGlobalUiVisible;
-                        SearchUiVisibilityChanged?.Invoke(isGlobalUiVisible);
+                        ToggleGlobalUi();
                         break;
 
                     case 400:

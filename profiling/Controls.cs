@@ -4,5 +4,6 @@ namespace navigationshurely.profiling;
 public enum UserInterface
 {
     TitleBox, TranslationBox, VerseBox, AliasBox, FrequencyBox, EnterBox,
-    BottomList, RightList, GuidedHud, GuidedSearchBox, ModeBox, BufferBox, Terminal
+    BottomList, RightList, GuidedHud, GuidedSearchBox, ModeBox, BufferBox, Terminal,
+    HintBox
 }

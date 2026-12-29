@@ -15,7 +15,7 @@ public sealed class TerminalCompletionProvider
         "find", "freemove", "grep", "help", "head", "history", "ls", "man", "mkdir", "mkprofile",
         "mv", "neofetch", "profiles", "pstn", "pwd", "quit", "reset", "rm", "rmdir", "shift",
         "stat", "sudo", "tail", "touch", "tree", "useprofile", "vim", "design", "wc", "whoami", "passwd",
-        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias", "key", "fitting"
+        "instant-search", "instantsearch", "isearch", "scroll", "animate", "alias", "key", "click", "fitting"
     ];
 
     private readonly Librarian _librarian;
@@ -70,11 +70,35 @@ public sealed class TerminalCompletionProvider
             return Array.Empty<string>();
         }
 
+        if (words.Length >= 1 && words[0].Equals("click", StringComparison.OrdinalIgnoreCase))
+        {
+            string operation = words.Length >= 2 ? words[1].ToLowerInvariant() : string.Empty;
+            if (words.Length == 1)
+                return Match(partial, "list", "show", "set", "clear", "reset", "reload", "validate", "help");
+
+            if (words.Length == 2 && (operation is "show" or "set" or "clear"))
+                return Match(partial, "titlebox", "translationbox", "versebox", "aliasbox", "frequencybox", "hintbox");
+
+            if (words.Length == 3 && (operation is "set" or "clear" or "show"))
+                return Match(partial, "left", "right");
+
+            if (words.Length == 4 && operation == "set")
+                return Match(partial, "close", "toggle-ui", "toggle-hints", "hide", "switch-translation",
+                    "font-increase", "font-decrease", "open-terminal", "next-profile", "switch-profile");
+
+            if (words.Length == 5 && operation == "set" && words[4].Equals("switch-profile", StringComparison.OrdinalIgnoreCase))
+                return CompleteClickProfileNames(partial);
+
+            return Array.Empty<string>();
+        }
+
         if (previous.Equals("vim", StringComparison.OrdinalIgnoreCase))
         {
             IEnumerable<string> paths = _librarian.CompletePaths(partial);
             if (Profile.KeyboardConfigurationFileName.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
                 paths = paths.Append(Profile.KeyboardConfigurationFileName);
+            if (Profile.ClickConfigurationFileName.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                paths = paths.Append(Profile.ClickConfigurationFileName);
             return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
@@ -95,7 +119,7 @@ public sealed class TerminalCompletionProvider
         if (words.Length == 2 && words[0].Equals("animate", StringComparison.OrdinalIgnoreCase) &&
             words[1].Equals("add", StringComparison.OrdinalIgnoreCase))
         {
-            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
+            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "hintbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
                 .Concat(_librarian.CurrentProfile.Designs.Select(item => item.Name));
             return targets.Where(value => value.StartsWith(partial, StringComparison.OrdinalIgnoreCase)).ToArray();
         }
@@ -104,7 +128,7 @@ public sealed class TerminalCompletionProvider
             (words[1].Equals("remove", StringComparison.OrdinalIgnoreCase) ||
              words[1].Equals("clear", StringComparison.OrdinalIgnoreCase)))
         {
-            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
+            var targets = new[] { "all", "titlebox", "translationbox", "versebox", "frequencybox", "aliasbox", "hintbox", "modebox", "rightlist", "bottomlist", "guidedhud", "guidedsearchbox", "bufferbox" }
                 .Concat(_librarian.CurrentProfile.Designs.Select(item => item.Name));
             return targets.Where(value => value.StartsWith(partial, StringComparison.OrdinalIgnoreCase)).ToArray();
         }
@@ -178,6 +202,27 @@ public sealed class TerminalCompletionProvider
 
         return _librarian.CompletePaths(partial);
     }
+
+    private IReadOnlyList<string> CompleteClickProfileNames(string partial)
+    {
+        // Profile names may contain spaces. The shell replaces the entire
+        // current token, so emit a complete quoted token when needed; also
+        // support a user who has already started typing an opening quote.
+        char openingQuote = partial.Length > 0 && (partial[0] == '\"' || partial[0] == '\'')
+            ? partial[0]
+            : '\0';
+        string prefix = openingQuote == '\0' ? partial : partial[1..];
+
+        return _librarian.CompleteProfiles(prefix)
+            .Select(name => openingQuote != '\0' || NeedsShellQuotes(name)
+                ? "\"" + name.Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
+                : name)
+            .ToArray();
+    }
+
+    private static bool NeedsShellQuotes(string value) => value.Any(character =>
+        char.IsWhiteSpace(character) || character is '"' or '\\' or '\'' or ';' or '>');
 
     private static string[] CompleteActionIds(string partial) => ActionCatalog.Default.Definitions
         .Select(definition => definition.Id.Value)

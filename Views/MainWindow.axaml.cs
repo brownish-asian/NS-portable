@@ -17,6 +17,7 @@ using navigationshurely.layout;
 using navigationshurely.profiling;
 using navigationshurely.terminal;
 using navigationshurely.normalmodels;
+using navigationshurely.click;
 
 namespace navigationshurely.Views;
 
@@ -44,6 +45,48 @@ public partial class MainWindow : Window
         // the search parser in control of Tab, Enter, arrows and Ctrl chords.
         AddHandler(KeyDownEvent, MainWindow_PreviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(InputElement.PointerWheelChangedEvent, MainWindow_PointerWheelChanged, RoutingStrategies.Tunnel);
+        AddHandler(InputElement.PointerPressedEvent, MainWindow_PointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    private void MainWindow_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // A layout drag takes precedence over click actions. The terminal and
+        // custom designs likewise own their own pointer interactions.
+        if (DataContext is not MainViewModel vm ||
+            AdminTerminalPanel.IsVisible ||
+            _layoutManager?.IsEnabled == true ||
+            _designRenderer?.IsWithinCustomDesign(e.Source as Visual) == true)
+            return;
+
+        var properties = e.GetCurrentPoint(this).Properties;
+        ClickMouseButton button;
+        if (properties.IsLeftButtonPressed)
+            button = ClickMouseButton.Left;
+        else if (properties.IsRightButtonPressed)
+            button = ClickMouseButton.Right;
+        else
+            return;
+
+        UserInterface? control = FindClickSurface(e.Source as Visual);
+        if (!control.HasValue || !vm.HandleControlClick(control.Value, button))
+            return;
+
+        e.Handled = true;
+    }
+
+    private UserInterface? FindClickSurface(Visual? source)
+    {
+        while (source is not null)
+        {
+            if (ReferenceEquals(source, TitleBox)) return UserInterface.TitleBox;
+            if (ReferenceEquals(source, TranslationBox)) return UserInterface.TranslationBox;
+            if (ReferenceEquals(source, VerseBox)) return UserInterface.VerseBox;
+            if (ReferenceEquals(source, aliasBox)) return UserInterface.AliasBox;
+            if (ReferenceEquals(source, frequencyBox)) return UserInterface.FrequencyBox;
+            if (ReferenceEquals(source, HintBoxOne)) return UserInterface.HintBox;
+            source = source.GetVisualParent();
+        }
+        return null;
     }
 
     private void MainWindow_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -216,6 +259,7 @@ public partial class MainWindow : Window
                 [UserInterface.RightList] = rightListBorder,
                 [UserInterface.FrequencyBox] = frequencyBox,
                 [UserInterface.AliasBox] = aliasBox,
+                [UserInterface.HintBox] = HintBoxOne,
                 [UserInterface.BottomList] = bottomListBorder,
                 [UserInterface.GuidedSearchBox] = searchBorder,
                 [UserInterface.BufferBox] = BufferBoxBorder,
@@ -336,6 +380,7 @@ public partial class MainWindow : Window
             VerseBox,
             frequencyBox,
             aliasBox,
+            HintBoxOne,
             ModeBox,
             guidedHudRegion,
             searchBorder,
@@ -364,6 +409,7 @@ public partial class MainWindow : Window
             "versebox" => VerseBox,
             "frequencybox" => frequencyBox,
             "aliasbox" => aliasBox,
+            "hintbox" => HintBoxOne,
             "modebox" => ModeBox,
             "rightlist" => rightListBorder,
             "bottomlist" => bottomListBorder,
